@@ -42,8 +42,7 @@
   function hasAdminConfigurationCapability(identity = { user: state.user, capabilities: state.capabilities }) { return identity?.capabilities?.admin_configuration === true; }
   function identityProblem(identity) {
     if (!identity?.user?.id || !identity?.team?.id || typeof identity?.capabilities?.admin_configuration !== 'boolean') return 'Relay received an incomplete account profile. Retry verification after the server finishes starting.';
-    const isJohn = identity.user.name === 'John';
-    if ((isJohn && (identity.user.role !== 'admin' || !hasAdminConfigurationCapability(identity))) || (identity.user.role === 'admin' && !hasAdminConfigurationCapability(identity))) return 'Your administrator access could not be verified. The admin panel is being withheld until this is resolved.';
+    if (identity.user.role === 'admin' && !hasAdminConfigurationCapability(identity)) return 'Your administrator access could not be verified. The admin panel is being withheld until this is resolved.';
     if (identity.user.role !== 'admin' && hasAdminConfigurationCapability(identity)) return 'Relay received conflicting access permissions. The workspace is unavailable until they are resolved.';
     return '';
   }
