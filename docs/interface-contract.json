@@ -11,6 +11,7 @@
   ],
   "resources": {
     "User": {"id": "string", "team_id": "string", "name": "string", "email": "string", "role": "admin|member"},
+    "TeamMember": {"...": "User", "active": "boolean"},
     "AuthenticatedUser": {"user": "User", "team": {"id": "string", "name": "string"}, "capabilities": {"admin_configuration": "boolean"}},
     "SharedContextRecord": {
       "id": "string",
@@ -45,6 +46,11 @@
     "regular_member_visibility": "Regular members do not receive the admin configuration payload. Configuration is server-applied to their LLM completion requests."
   },
   "endpoints": [
+    {"method": "POST", "path": "/api/auth/password", "auth": "session", "request": {"current_password": "string", "new_password": "string, at least 12 characters"}, "success": {"204": "other sessions for this account end"}, "errors": ["400", "401"]},
+    {"method": "GET", "path": "/api/admin/users", "auth": "admin session", "success": {"200": {"users": "TeamMember[]"}}, "errors": ["401", "403"]},
+    {"method": "POST", "path": "/api/admin/users", "auth": "admin session", "request": {"name": "string", "email": "string", "role": "admin|member"}, "success": {"201": {"user": "TeamMember", "temporary_password": "string, returned once"}}, "errors": ["400", "401", "403", "409"]},
+    {"method": "PATCH", "path": "/api/admin/users/{user_id}", "auth": "admin session", "request": {"name": "optional string", "role": "optional admin|member", "active": "optional boolean"}, "success": {"200": {"user": "TeamMember"}}, "errors": ["400", "401", "403", "404", "409"]},
+    {"method": "POST", "path": "/api/admin/users/{user_id}/reset-password", "auth": "admin session", "success": {"200": {"user": "TeamMember", "temporary_password": "string, returned once"}}, "errors": ["401", "403", "404", "409"]},
     {"method": "POST", "path": "/api/auth/login", "auth": "public", "request": {"email": "string", "password": "string"}, "success": {"200": "AuthenticatedUser"}, "errors": ["401"]},
     {"method": "GET", "path": "/api/auth/me", "auth": "session", "success": {"200": "AuthenticatedUser"}, "errors": ["401"]},
     {"method": "GET", "path": "/api/bootstrap", "auth": "session", "success": {"200": {"team": "Team", "users": "User[]", "conversations": "Conversation[]", "active_user_id": "string", "capabilities": {"admin_configuration": "boolean"}}}, "errors": ["401"]},

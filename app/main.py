@@ -26,7 +26,7 @@ try:
 except ImportError:  # Keep the demo usable if the optional provider is unavailable.
     OpenAI = None  # type: ignore[assignment,misc]
 
-from .database import connect, demo_accounts_enabled, initialize, row_dict, verify_password
+from .database import MIN_PASSWORD_LENGTH, connect, demo_accounts_enabled, hash_password, initialize, row_dict, verify_password
 from .runloop_service import RunloopConfigurationError, RunloopServiceError, run_runloop_smoke_test
 
 
@@ -65,6 +65,7 @@ MAX_PROVIDER_OUTPUT_TOKENS = 1800
 SAFE_FUNCTION_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 SAFE_MCP_SERVER_LABEL = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 SAFE_HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,80}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SAFE_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 
 AGENT_INSTRUCTIONS = """You are Relay, a research assistant for a consulting team.
@@ -109,6 +110,23 @@ class ConversationInput(BaseModel):
 class LoginInput(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=1024)
+
+
+class PasswordChangeInput(BaseModel):
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
+
+
+class TeamMemberInput(BaseModel):
+    name: str
+    email: str
+    role: Literal["admin", "member"] = "member"
+
+
+class TeamMemberPatch(BaseModel):
+    name: str | None = None
+    role: Literal["admin", "member"] | None = None
+    active: bool | None = None
 
 
 class SharedContextInput(BaseModel):
@@ -239,7 +257,7 @@ def authenticated_identity(db, session_id: str | None) -> dict:
            FROM authentication_sessions s
            JOIN users u ON u.id = s.user_id AND u.team_id = s.team_id
            JOIN teams t ON t.id = s.team_id
-           WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ?""",
+           WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL""",
         (session_id, now()),
     ).fetchone()
     if not session:
@@ -1098,7 +1116,7 @@ def login(payload: LoginInput, response: Response, request: Request) -> dict:
     with connect() as db:
         user = db.execute(
             """SELECT u.*, t.name AS team_name FROM users u JOIN teams t ON t.id = u.team_id
-               WHERE lower(u.email) = ?""",
+               WHERE lower(u.email) = ? AND u.disabled_at IS NULL""",
             (email,),
         ).fetchone()
         if not user or not verify_password(payload.password, user["password_hash"]):
@@ -1138,11 +1156,112 @@ def me(identity: dict = Depends(current_identity)) -> dict:
     return identity_response(identity)
 
 
+@app.post("/api/auth/password", status_code=204)
+def change_password(payload: PasswordChangeInput, identity: dict = Depends(current_identity)) -> Response:
+    if len(payload.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(400, f"Use at least {MIN_PASSWORD_LENGTH} characters for the new password.")
+    with connect() as db:
+        user = db.execute("SELECT password_hash FROM users WHERE id = ?", (identity["user"]["id"],)).fetchone()
+        if not verify_password(payload.current_password, user["password_hash"]):
+            raise HTTPException(400, "Your current password is not correct.")
+        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(payload.new_password), identity["user"]["id"]))
+        end_sessions(db, identity["user"]["id"], keep=identity["session_id"])
+    return Response(status_code=204)
+
+
+def end_sessions(db, user_id: str, keep: str = "") -> None:
+    db.execute(
+        "UPDATE authentication_sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL",
+        (now(), user_id, keep),
+    )
+
+
+def team_member(db, identity: dict, user_id: str) -> dict:
+    row = db.execute("SELECT * FROM users WHERE id = ? AND team_id = ?", (user_id, identity["team"]["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Team member not found.")
+    return {**public_user(row), "active": row["disabled_at"] is None}
+
+
+def begin_member_change(db, identity: dict) -> None:
+    """Lock the database and confirm the caller is still an active administrator.
+
+    Admins cannot change their own access, so with this check two admins removing each
+    other at the same moment cannot leave the team without one.
+    """
+    db.execute("BEGIN IMMEDIATE")
+    if not db.execute("SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND disabled_at IS NULL", (identity["user"]["id"],)).fetchone():
+        raise HTTPException(403, "Administrator access is required.")
+
+
+@app.get("/api/admin/users")
+def list_team_members(identity: dict = Depends(current_identity)) -> dict:
+    require_admin(identity)
+    with connect() as db:
+        rows = db.execute(
+            "SELECT * FROM users WHERE team_id = ? ORDER BY disabled_at IS NOT NULL, lower(name), id", (identity["team"]["id"],)
+        )
+        return {"users": [{**public_user(row), "active": row["disabled_at"] is None} for row in rows]}
+
+
+@app.post("/api/admin/users", status_code=201)
+def add_team_member(payload: TeamMemberInput, identity: dict = Depends(current_identity)) -> dict:
+    require_admin(identity)
+    name = clean_text(payload.name, "Name", 120)
+    email = clean_text(payload.email, "Email", 254).lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(400, "Enter a valid email address.")
+    password, user_id = secrets.token_urlsafe(12), identifier("user")
+    password_hash = hash_password(password)
+    with connect() as db:
+        begin_member_change(db, identity)
+        if db.execute("SELECT 1 FROM users WHERE lower(email) = ?", (email,)).fetchone():
+            raise HTTPException(409, "An account with this email already exists.")
+        db.execute(
+            "INSERT INTO users (id, team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, identity["team"]["id"], name, email, password_hash, payload.role),
+        )
+        return {"user": team_member(db, identity, user_id), "temporary_password": password}
+
+
+@app.patch("/api/admin/users/{user_id}")
+def update_team_member(user_id: str, payload: TeamMemberPatch, identity: dict = Depends(current_identity)) -> dict:
+    require_admin(identity)
+    if user_id == identity["user"]["id"] and (payload.role is not None or payload.active is not None):
+        raise HTTPException(409, "Another administrator must change your own access.")
+    with connect() as db:
+        begin_member_change(db, identity)
+        member = team_member(db, identity, user_id)
+        if payload.name is not None:
+            db.execute("UPDATE users SET name = ? WHERE id = ?", (clean_text(payload.name, "Name", 120), user_id))
+        if payload.role is not None:
+            db.execute("UPDATE users SET role = ? WHERE id = ?", (payload.role, user_id))
+        if payload.active is not None and payload.active != member["active"]:
+            db.execute("UPDATE users SET disabled_at = ? WHERE id = ?", (None if payload.active else now(), user_id))
+            end_sessions(db, user_id)
+        return {"user": team_member(db, identity, user_id)}
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def reset_member_password(user_id: str, identity: dict = Depends(current_identity)) -> dict:
+    require_admin(identity)
+    if user_id == identity["user"]["id"]:
+        raise HTTPException(409, "Use Change password for your own account.")
+    password = secrets.token_urlsafe(12)
+    password_hash = hash_password(password)
+    with connect() as db:
+        begin_member_change(db, identity)
+        member = team_member(db, identity, user_id)
+        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+        end_sessions(db, user_id)
+    return {"user": member, "temporary_password": password}
+
+
 @app.get("/api/bootstrap")
 def bootstrap(identity: dict = Depends(current_identity)) -> dict:
     with connect() as db:
         users = [public_user(row) for row in db.execute(
-            "SELECT id, team_id, name, email, role FROM users WHERE team_id = ? ORDER BY name",
+            "SELECT id, team_id, name, email, role FROM users WHERE team_id = ? AND disabled_at IS NULL ORDER BY name",
             (identity["team"]["id"],),
         )]
         conversations = [dict(row) for row in db.execute(

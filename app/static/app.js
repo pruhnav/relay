@@ -1,7 +1,7 @@
 (() => {
   const API = '/api';
   const MESSAGE_PAGE_SIZE = 50;
-  const state = { team: null, user: null, capabilities: null, users: [], conversations: [], conversation: null, records: [], config: null, configEntries: [], editingEntry: null, executions: [], messages: [], messageIds: new Set(), nextBefore: null, hasMoreMessages: false, messagesLoading: false, loadingOlder: false, historyError: '', messageLoadId: 0, sending: false, creating: false, pollTimer: null, lastActivityAt: null };
+  const state = { team: null, user: null, capabilities: null, users: [], conversations: [], conversation: null, records: [], config: null, configEntries: [], members: [], editingEntry: null, executions: [], messages: [], messageIds: new Set(), nextBefore: null, hasMoreMessages: false, messagesLoading: false, loadingOlder: false, historyError: '', messageLoadId: 0, sending: false, creating: false, pollTimer: null, lastActivityAt: null };
   const $ = (id) => document.getElementById(id);
   const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
   const time = (value) => value ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(value)) : '';
@@ -77,7 +77,54 @@
     $('config-entry-list').innerHTML = visible.length ? visible.map((entry) => `<article class="config-entry ${entry.enabled ? '' : 'disabled'}"><div class="entry-summary"><span class="config-kind">${esc(configKind(entry.kind))}</span><h4>${esc(entryName(entry))}</h4><p>${esc(entryDescription(entry) || 'No description')}</p><div class="entry-meta"><span>${entry.enabled ? 'Enabled for all users' : 'Disabled'}</span>${entryStatus(entry)}</div></div><div class="config-entry-actions"><button class="text-button" data-edit-entry="${esc(entry.id)}" type="button">Edit</button><button class="text-button" data-toggle-entry="${esc(entry.id)}" type="button">${entry.enabled ? 'Disable' : 'Enable'}</button><button class="danger-button" data-delete-entry="${esc(entry.id)}" type="button">Remove</button></div></article>`).join('') : '<p class="empty-state">No configuration resources in this view.</p>';
   }
   async function loadAdminConfiguration() { const data = await api('/admin/configuration'); state.config = data.configuration; state.configEntries = flattenConfig(data); $('system-prompt').value = state.config.system_prompt; renderConfigEntries(); }
-  async function openAdmin() { if (!hasAdminConfigurationCapability()) return; try { await loadAdminConfiguration(); $('system-prompt-status').textContent = ''; $('admin-dialog').showModal(); } catch (error) { notice(`Could not load administration: ${error.message}`, openAdmin); } }
+  function renderMembers() {
+    $('member-list').innerHTML = state.members.map((member) => {
+      const you = member.id === state.user.id; const id = esc(member.id);
+      const action = (name, label, style = 'text-button') => `<button class="${style}" data-member-action="${name}" data-member="${id}" type="button" aria-label="${esc(`${label}: ${member.name}`)}">${label}</button>`;
+      const actions = you ? '' : member.active
+        ? action(member.role === 'admin' ? 'member' : 'admin', member.role === 'admin' ? 'Make member' : 'Make admin') + action('reset', 'Reset password') + action('deactivate', 'Deactivate', 'danger-button')
+        : action('activate', 'Reactivate');
+      return `<article class="config-entry ${member.active ? '' : 'disabled'}"><div class="entry-summary"><h4>${esc(member.name)}${you ? ' (you)' : ''}</h4><p>${esc(member.email)}</p><div class="entry-meta"><span>${member.role === 'admin' ? 'Administrator' : 'Member'}</span>${member.active ? '' : '<span>Deactivated</span>'}</div></div><div class="config-entry-actions">${actions}</div></article>`;
+    }).join('');
+  }
+  async function loadMembers() { state.members = (await api('/admin/users')).users || []; renderMembers(); }
+  function showCredential(data) {
+    $('credential-intro').textContent = `Give this to ${data.user.name} (${data.user.email}). It is shown only once. Ask them to change it after signing in.`;
+    $('credential-password').value = data.temporary_password; $('credential-status').textContent = ''; $('credential-dialog').showModal(); $('credential-password').select();
+  }
+  async function copyCredential() {
+    try { await navigator.clipboard.writeText($('credential-password').value); $('credential-status').textContent = 'Copied.'; }
+    catch { $('credential-password').select(); $('credential-status').textContent = 'Press Ctrl+C or ⌘C to copy.'; }
+  }
+  function openMember() { $('member-form').reset(); $('member-error').textContent = ''; $('member-dialog').showModal(); }
+  async function saveMember(event) {
+    event.preventDefault(); const submit = event.currentTarget.querySelector('.submit-share'); busy(submit, true, 'Adding…'); $('member-error').textContent = '';
+    try {
+      const data = await api('/admin/users', { method: 'POST', body: JSON.stringify({ name: $('member-name').value, email: $('member-email').value, role: $('member-role').value }) });
+      $('member-dialog').close(); showCredential(data); await loadMembers();
+    } catch (error) { $('member-error').textContent = error.message; } finally { busy(submit, false, 'Adding…'); }
+  }
+  async function memberAction(event) {
+    const button = event.target.closest('[data-member-action]'); const member = button && state.members.find((item) => item.id === button.dataset.member); if (!member) return;
+    const action = button.dataset.memberAction; const path = `/admin/users/${encodeURIComponent(member.id)}`;
+    const question = { reset: `Reset the password for ${member.name}? Their current password stops working and they are signed out.`, deactivate: `Deactivate ${member.name}? They are signed out and cannot sign in. Their shared work stays available.`, admin: `Make ${member.name} an administrator? They can manage accounts and configuration.` }[action];
+    if (question && !window.confirm(question)) return;
+    busy(button, true);
+    try {
+      if (action === 'reset') showCredential(await api(`${path}/reset-password`, { method: 'POST' }));
+      else await api(path, { method: 'PATCH', body: JSON.stringify(action === 'activate' ? { active: true } : action === 'deactivate' ? { active: false } : { role: action }) });
+      await loadMembers();
+    } catch (error) { busy(button, false); window.alert(`Could not update ${member.name}: ${error.message}`); }
+  }
+  function openPassword() { $('password-form').reset(); $('password-error').textContent = ''; $('password-dialog').showModal(); }
+  async function changePassword(event) {
+    event.preventDefault(); const submit = event.currentTarget.querySelector('.submit-share'); busy(submit, true, 'Changing…'); $('password-error').textContent = '';
+    try {
+      await api('/auth/password', { method: 'POST', body: JSON.stringify({ current_password: $('current-password').value, new_password: $('new-password').value }) });
+      $('password-dialog').close(); $('password-form').reset(); notice('Your password has been changed.');
+    } catch (error) { $('password-error').textContent = error.message; } finally { busy(submit, false, 'Changing…'); }
+  }
+  async function openAdmin() { if (!hasAdminConfigurationCapability()) return; try { await Promise.all([loadAdminConfiguration(), loadMembers()]); $('system-prompt-status').textContent = ''; $('admin-dialog').showModal(); } catch (error) { notice(`Could not load administration: ${error.message}`, openAdmin); } }
   async function saveSystemPrompt() { const button = $('save-system-prompt'); busy(button, true, 'Saving…'); $('system-prompt-status').textContent = ''; try { const data = await api('/admin/configuration', { method: 'PUT', body: JSON.stringify({ system_prompt: $('system-prompt').value, expected_revision: state.config.revision }) }); state.config = data.configuration; $('system-prompt-status').textContent = 'Saved for all team members.'; } catch (error) { $('system-prompt-status').textContent = error.message; } finally { busy(button, false, 'Saving…'); } }
   function parseJson(id, label, optional = false) { const value = $(id).value.trim(); if (!value && optional) return undefined; if (!value) throw Error(`${label} is required.`); try { const parsed = JSON.parse(value); if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw Error(); return parsed; } catch { throw Error(`${label} must be a JSON object.`); } }
   function required(value, label) { const trimmed = String(value || '').trim(); if (!trimmed) throw Error(`${label} is required.`); return trimmed; }
@@ -414,5 +461,9 @@
   $('refresh-button').onclick = () => Promise.all([loadContext(), pollActivity()]); $('open-share').onclick = openShare; $('nudge-share').onclick = openShare; $('close-share').onclick = () => $('share-dialog').close(); $('cancel-share').onclick = () => $('share-dialog').close(); $('share-form').onsubmit = share; $('catchup-dismiss').onclick = () => { $('catchup-banner').hidden = true; };
   $('open-admin').onclick = openAdmin; $('close-admin').onclick = () => $('admin-dialog').close(); $('save-system-prompt').onclick = saveSystemPrompt; $('new-config-entry').onclick = () => openEntry(); $('close-entry').onclick = () => $('entry-dialog').close(); $('cancel-entry').onclick = () => $('entry-dialog').close(); $('entry-form').onsubmit = saveEntry; $('entry-kind').onchange = () => setEntryKind($('entry-kind').value); $('config-entry-list').onclick = configEntryAction;
   $('admin-tabs').onclick = (event) => { const button = event.target.closest('[data-admin-filter]'); if (button) { $('admin-tabs').querySelectorAll('.filter').forEach((item) => item.classList.toggle('active', item === button)); renderConfigEntries(); } };
+  $('new-member').onclick = openMember; $('member-form').onsubmit = saveMember; $('member-list').onclick = memberAction; $('copy-credential').onclick = copyCredential;
+  $('credential-dialog').onclose = () => { $('credential-password').value = ''; };
+  $('open-password').onclick = openPassword; $('password-form').onsubmit = changePassword;
+  document.querySelectorAll('[data-close-dialog]').forEach((button) => { button.onclick = () => button.closest('dialog').close(); });
   start();
 })();
