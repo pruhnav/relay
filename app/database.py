@@ -346,6 +346,8 @@ def initialize() -> None:
         )
 
         user_columns = {row[1] for row in db.execute("PRAGMA table_info(users)")}
+        # Databases created before login existed have demo users without credentials or roles.
+        upgrading_accounts = not {"password_hash", "role"} <= user_columns
         if "password_hash" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
         if "role" not in user_columns:
@@ -405,15 +407,21 @@ def initialize() -> None:
 
         db.execute("INSERT OR IGNORE INTO teams (id, name) VALUES (?, ?)", (DEMO_TEAM_ID, DEMO_TEAM_NAME))
         db.execute("UPDATE teams SET name = ? WHERE id = ?", (DEMO_TEAM_NAME, DEMO_TEAM_ID))
+        existing_user_ids = {row["id"] for row in db.execute("SELECT id FROM users")}
         for user_id, name, email, password, role in DEMO_USERS:
-            db.execute(
-                """INSERT INTO users (id, team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET team_id = excluded.team_id, name = excluded.name,
-                       email = excluded.email, password_hash = excluded.password_hash, role = excluded.role""",
-                (user_id, DEMO_TEAM_ID, name, email, hash_password(password), role),
-            )
+            # Demo defaults apply to new accounts only; anything changed on an
+            # existing account is preserved across restarts.
+            if user_id not in existing_user_ids:
+                db.execute(
+                    "INSERT INTO users (id, team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, DEMO_TEAM_ID, name, email, hash_password(password), role),
+                )
+            elif upgrading_accounts:
+                db.execute(
+                    "UPDATE users SET password_hash = COALESCE(password_hash, ?), role = ? WHERE id = ?",
+                    (hash_password(password), role, user_id),
+                )
 
-        existing_user_ids = {row["id"] for row in db.execute("SELECT id FROM users WHERE team_id = ?", (DEMO_TEAM_ID,))}
         remaps = (("person-a", "john"), ("person-b", "mary"))
         for old_id, new_id in remaps:
             if old_id in existing_user_ids:
@@ -422,12 +430,6 @@ def initialize() -> None:
                 db.execute("UPDATE user_sessions SET user_id = ? WHERE user_id = ?", (new_id, old_id))
                 db.execute("UPDATE authentication_sessions SET user_id = ? WHERE user_id = ?", (new_id, old_id))
                 db.execute("DELETE FROM users WHERE id = ?", (old_id,))
-                existing_user_ids.remove(old_id)
-                existing_user_ids.add(new_id)
-
-        allowed_ids = tuple(user[0] for user in DEMO_USERS)
-        markers = ", ".join("?" for _ in allowed_ids)
-        db.execute(f"DELETE FROM users WHERE team_id = ? AND id NOT IN ({markers})", (DEMO_TEAM_ID, *allowed_ids))
 
         db.execute(
             """INSERT OR IGNORE INTO agent_configurations (team_id, system_prompt, updated_at, updated_by)
