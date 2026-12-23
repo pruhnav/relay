@@ -39,5 +39,11 @@ jobs:
       - name: Wait for the service to be healthy
         run: |
           curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/api/health
+      - name: Check that a new installation gets its own administrator
+        run: |
+          password=$(docker compose logs dev | sed -n 's/.*Password: //p')
+          sign_in() { curl --silent --output /dev/null --write-out '%{http_code}' --json "{\"email\":\"$1\",\"password\":\"$2\"}" http://127.0.0.1:8000/api/auth/login; }
+          test "$(sign_in admin@relay.local "$password")" = 200
+          test "$(sign_in john@northstar.consulting 'Northstar-John-2026!')" = 401
       - if: failure()
         run: docker compose logs

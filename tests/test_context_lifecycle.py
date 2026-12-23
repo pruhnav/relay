@@ -16,7 +16,7 @@ class ContextLifecycleTests(unittest.TestCase):
         path_patch = patch.object(database, "DATABASE_PATH", Path(temporary.name) / "relay.db")
         path_patch.start()
         self.addCleanup(path_patch.stop)
-        database.initialize()
+        database.initialize(demo_accounts=True)
         self.old = self.save_record("Old database proposal")
         self.new = self.save_record("New database decision")
         self.overrides = app.dependency_overrides.copy()

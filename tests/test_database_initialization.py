@@ -27,7 +27,7 @@ class DatabaseInitializationTests(unittest.TestCase):
         self.addCleanup(connect_patch.stop)
 
     def test_fresh_database_seeds_demo_accounts(self):
-        database.initialize()
+        database.initialize(demo_accounts=True)
 
         with database.connect() as db:
             for user_id, name, email, password, role in database.DEMO_USERS:
@@ -38,7 +38,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     self.assertTrue(database.verify_password(password, user["password_hash"]))
 
     def test_reinitialization_preserves_changed_passwords_and_roles(self):
-        database.initialize()
+        database.initialize(demo_accounts=True)
         changed_password = "operator-changed-password-for-test"
         changed_hash = database.hash_password(changed_password)
         with database.connect() as db:
@@ -46,7 +46,7 @@ class DatabaseInitializationTests(unittest.TestCase):
             db.execute("UPDATE users SET role = 'admin' WHERE id = 'mary'")
 
         for restart in range(2):
-            database.initialize()
+            database.initialize(demo_accounts=True)
             with self.subTest(restart=restart), database.connect() as db:
                 john = db.execute("SELECT * FROM users WHERE id = 'john'").fetchone()
                 mary = db.execute("SELECT * FROM users WHERE id = 'mary'").fetchone()
@@ -57,11 +57,11 @@ class DatabaseInitializationTests(unittest.TestCase):
                 self.assertEqual(mary["role"], "admin")
 
     def test_reinitialization_does_not_restore_disabled_password(self):
-        database.initialize()
+        database.initialize(demo_accounts=True)
         with database.connect() as db:
             db.execute("UPDATE users SET password_hash = NULL WHERE id = 'john'")
 
-        database.initialize()
+        database.initialize(demo_accounts=True)
 
         with database.connect() as db:
             john = db.execute("SELECT * FROM users WHERE id = 'john'").fetchone()
@@ -69,18 +69,18 @@ class DatabaseInitializationTests(unittest.TestCase):
         self.assertFalse(database.verify_password(database.DEMO_USERS[0][3], john["password_hash"]))
 
     def test_reinitialization_preserves_changed_name_and_email(self):
-        database.initialize()
+        database.initialize(demo_accounts=True)
         with database.connect() as db:
             db.execute("UPDATE users SET name = 'Johnny', email = 'johnny@example.com' WHERE id = 'john'")
 
-        database.initialize()
+        database.initialize(demo_accounts=True)
 
         with database.connect() as db:
             john = db.execute("SELECT * FROM users WHERE id = 'john'").fetchone()
         self.assertEqual((john["name"], john["email"]), ("Johnny", "johnny@example.com"))
 
     def test_reinitialization_keeps_accounts_that_are_not_demo_users(self):
-        database.initialize()
+        database.initialize(demo_accounts=True)
         with database.connect() as db:
             db.execute(
                 "INSERT INTO users (id, team_id, name, email, role) VALUES ('alice', ?, 'Alice', 'alice@example.com', 'member')",
@@ -93,7 +93,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                 (database.DEMO_TEAM_ID,),
             )
 
-        database.initialize()
+        database.initialize(demo_accounts=True)
 
         with database.connect() as db:
             self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id = 'alice'").fetchone())
@@ -112,7 +112,7 @@ class DatabaseInitializationTests(unittest.TestCase):
         )
         legacy.close()
 
-        database.initialize()
+        database.initialize(demo_accounts=True)
 
         with database.connect() as db:
             john = db.execute("SELECT * FROM users WHERE id = 'john'").fetchone()

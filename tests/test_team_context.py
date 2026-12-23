@@ -22,7 +22,7 @@ class TeamContextTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.path_patch = patch.object(database, "DATABASE_PATH", Path(self.temp_dir.name) / "relay.db")
         self.path_patch.start()
-        database.initialize()
+        database.initialize(demo_accounts=True)
         with database.connect() as db:
             db.execute("DELETE FROM activity_events")
             db.execute("DELETE FROM shared_context_records")

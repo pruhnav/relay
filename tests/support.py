@@ -18,7 +18,7 @@ class RelayTestCase(unittest.TestCase):
         path_patch = patch.object(database, "DATABASE_PATH", Path(temporary.name) / "relay.db")
         path_patch.start()
         self.addCleanup(path_patch.stop)
-        database.initialize()
+        database.initialize(demo_accounts=True)
 
     def new_client(self) -> TestClient:
         client = TestClient(app)
