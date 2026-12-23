@@ -954,70 +954,132 @@ def github_issue_final_answer(executions: list[dict]) -> str | None:
     return None
 
 
+def provider_request(client, instructions: str, capabilities: dict[str, list[dict]]):
+    """Return a function that calls the model with this team's instructions and tools.
+
+    The provider does not carry tools over from the previous response, so follow-ups must
+    send them again. Without them the model cannot run an approved call or make another one.
+    """
+    model = os.getenv("OPENAI_MODEL", "gpt-5").strip() or "gpt-5"
+    tools = provider_tools(capabilities)
+
+    def create(**request):
+        return client.responses.create(
+            model=model, instructions=instructions, tools=tools,
+            max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS, **request,
+        )
+
+    return create
+
+
+def parsed_arguments(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        return {}
+
+
+def continue_agent_turn(create, response, instructions: str, capabilities: dict[str, list[dict]], turn: dict, db,
+                        approved_execution: dict | None = None) -> tuple[str | None, list[dict], dict | None]:
+    """Handle tool calls until the model answers, an approval is needed, or the call limit is reached."""
+    functions = {item["name"]: item for item in capabilities["function_tools"] if item["enabled"]}
+    mcp_servers = {item["label"]: item for item in capabilities["mcp_servers"] if item["enabled"]}
+    all_executions: list[dict] = []
+
+    def record(capability_type: str, capability_id: str, name: str, call_id: str, state: str, arguments: Any) -> dict:
+        return persist_execution(
+            db, turn_id=turn["id"], team_id=turn["team_id"], conversation_id=turn["conversation_id"],
+            revision=turn["configuration_revision"], capability_type=capability_type, capability_id=capability_id,
+            tool_name=name, call_id=call_id, state=state, arguments=arguments if isinstance(arguments, dict) else {},
+        )
+
+    for calls_left in reversed(range(MAX_EXTERNAL_CALLS)):
+        output = list(getattr(response, "output", []) or [])
+        call_outputs: list[dict] = []
+        completed_mcp_call = False
+        for item in output:
+            item_type = provider_item_value(item, "type")
+            name = provider_item_value(item, "name") or "unknown"
+            if item_type == "function_call":
+                call_id = provider_item_value(item, "call_id") or provider_item_value(item, "id")
+                arguments = parsed_arguments(provider_item_value(item, "arguments", "{}"))
+                tool = functions.get(name)
+                execution = record("http_function", tool["id"] if tool else "unknown", name, call_id or "unknown", "requested", arguments)
+                if not tool:
+                    execution = finish_execution(db, execution["id"], "rejected", error="The requested function is not enabled for this team.")
+                else:
+                    try:
+                        db.execute("UPDATE agent_tool_executions SET state = ? WHERE id = ?", ("running", execution["id"]))
+                        # Do not hold a write transaction open while waiting for an external service.
+                        db.commit()
+                        result = invoke_function_tool(tool, arguments)
+                        execution = finish_execution(db, execution["id"], "succeeded", result=result)
+                    except (ValueError, RuntimeError, httpx.HTTPError, HTTPException) as error:
+                        execution = finish_execution(db, execution["id"], "failed", error=str(error))
+                all_executions.append(execution)
+                call_outputs.append({
+                    "type": "function_call_output", "call_id": call_id,
+                    "output": json.dumps({"result": execution["result"], "error": execution["error"]}, ensure_ascii=False),
+                })
+            elif item_type in {"mcp_call", "mcp_approval_request"}:
+                label = provider_item_value(item, "server_label") or provider_item_value(item, "server") or "unknown"
+                server = mcp_servers.get(label)
+                needs_approval = item_type == "mcp_approval_request"
+                approval_id = provider_item_value(item, "approval_request_id")
+                if approved_execution and not needs_approval and approval_id == approved_execution["provider_call_id"]:
+                    execution = approved_execution
+                else:
+                    execution = record(
+                        "mcp", server["id"] if server else "unknown", name, provider_item_value(item, "id") or "unknown",
+                        "awaiting_approval" if needs_approval else "requested",
+                        parsed_arguments(provider_item_value(item, "arguments", {})),
+                    )
+                if not server or name not in server["allowed_tools"]:
+                    all_executions.append(finish_execution(db, execution["id"], "rejected", error="MCP call is not allowlisted for this team."))
+                elif needs_approval:
+                    all_executions.append(execution)
+                    return None, all_executions, {
+                        "response_id": getattr(response, "id", None), "approval": provider_item_dict(item), "instructions": instructions,
+                    }
+                else:
+                    # The provider has already made this call. Keep its bounded output for audit.
+                    completed_mcp_call = True
+                    if provider_item_value(item, "error"):
+                        all_executions.append(finish_execution(db, execution["id"], "failed", error="The MCP server reported an error for this call."))
+                    else:
+                        result = provider_item_value(item, "output", provider_item_value(item, "result", {"completed": True}))
+                        all_executions.append(finish_execution(db, execution["id"], "succeeded", result=result))
+        content = getattr(response, "output_text", None)
+        content = content.strip() if isinstance(content, str) and content.strip() else None
+        # A response can end on a completed MCP call with no answer; continue so the model can give one.
+        needs_answer = completed_mcp_call and not (content and provider_item_value(output[-1], "type") == "message")
+        if not call_outputs and not needs_answer:
+            return content, all_executions, None
+        if not calls_left:
+            break
+        db.commit()
+        follow_up = {"previous_response_id": getattr(response, "id"), "input": call_outputs}
+        if calls_left == 1:
+            follow_up["tool_choice"] = "none"  # Make the last response an answer rather than another call.
+        response = create(**follow_up)
+    raise RuntimeError("External capability call limit reached.")
+
+
 def live_agent_response(conversation: list[dict[str, str]], prompt_team_context: dict, configuration: dict,
                         capabilities: dict[str, list[dict]], turn: dict, db) -> tuple[str | None, list[dict], dict | None]:
     """Run a bounded Responses function/MCP loop, returning content, audit records, or approval state."""
     if agent_mode() != "live": return None, [], None
-    client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
-    all_executions: list[dict] = []
     try:
-        resolved_instructions = agent_instructions_for_team(configuration, capabilities)
-        response = client.responses.create(model=os.getenv("OPENAI_MODEL", "gpt-5").strip() or "gpt-5", instructions=resolved_instructions,
-            tools=provider_tools(capabilities), input=("Private conversation history (latest bounded messages):\n" + json.dumps(conversation, ensure_ascii=False) + "\n\nVerified shared team context retrieved for the latest request:\n" + json.dumps(prompt_team_context, ensure_ascii=False)), max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS)
-        functions = {item["name"]: item for item in capabilities["function_tools"] if item["enabled"]}
-        mcp_servers = {item["label"]: item for item in capabilities["mcp_servers"] if item["enabled"]}
-        for _ in range(MAX_EXTERNAL_CALLS):
-            output = list(getattr(response, "output", []) or [])
-            call_outputs: list[dict] = []
-            completed_mcp_call = False
-            pending = False
-            for item in output:
-                item_type = provider_item_value(item, "type")
-                if item_type == "function_call":
-                    name, call_id = provider_item_value(item, "name"), provider_item_value(item, "call_id") or provider_item_value(item, "id")
-                    try: arguments = json.loads(provider_item_value(item, "arguments", "{}"))
-                    except (TypeError, ValueError): arguments = {}
-                    tool = functions.get(name)
-                    execution = persist_execution(db, turn_id=turn["id"], team_id=turn["team_id"], conversation_id=turn["conversation_id"], revision=turn["configuration_revision"], capability_type="http_function", capability_id=tool["id"] if tool else "unknown", tool_name=name or "unknown", call_id=call_id or identifier("provider-call"), state="requested", arguments=arguments); all_executions.append(execution)
-                    if not tool:
-                        execution = finish_execution(db, execution["id"], "rejected", error="The requested function is not enabled for this team.")
-                    else:
-                        try:
-                            db.execute("UPDATE agent_tool_executions SET state = ? WHERE id = ?", ("running", execution["id"])); result = invoke_function_tool(tool, arguments); execution = finish_execution(db, execution["id"], "succeeded", result=result)
-                        except (ValueError, RuntimeError, httpx.HTTPError, HTTPException) as error: execution = finish_execution(db, execution["id"], "failed", error=str(error))
-                    all_executions[-1] = execution; call_outputs.append({"type": "function_call_output", "call_id": call_id, "output": json.dumps({"result": execution["result"], "error": execution["error"]}, ensure_ascii=False)})
-                elif item_type in {"mcp_call", "mcp_approval_request"}:
-                    label = provider_item_value(item, "server_label") or provider_item_value(item, "server") or "unknown"; name = provider_item_value(item, "name") or "unknown"; server = mcp_servers.get(label)
-                    raw_args = provider_item_value(item, "arguments", {})
-                    if isinstance(raw_args, str):
-                        try: raw_args = json.loads(raw_args)
-                        except ValueError: raw_args = {}
-                    state = "awaiting_approval" if item_type == "mcp_approval_request" or (server and server["approval_policy"] == "always") else "requested"
-                    execution = persist_execution(db, turn_id=turn["id"], team_id=turn["team_id"], conversation_id=turn["conversation_id"], revision=turn["configuration_revision"], capability_type="mcp", capability_id=server["id"] if server else "unknown", tool_name=name, call_id=provider_item_value(item, "call_id") or provider_item_value(item, "id") or identifier("provider-call"), state=state, arguments=raw_args if isinstance(raw_args, dict) else {})
-                    all_executions.append(execution)
-                    if not server or name not in server["allowed_tools"]:
-                        all_executions[-1] = finish_execution(db, execution["id"], "rejected", error="MCP call is not allowlisted for this team.")
-                    elif state == "awaiting_approval":
-                        turn_state = {"response_id": getattr(response, "id", None), "approval": provider_item_dict(item), "instructions": resolved_instructions}
-                        return None, all_executions, turn_state
-                    else:
-                        # The Responses MCP connector has completed this allowed call. Preserve the
-                        # provider's bounded call output for audit, then let the provider finish its response.
-                        all_executions[-1] = finish_execution(db, execution["id"], "succeeded", result=provider_item_value(item, "output", provider_item_value(item, "result", {"completed": True})))
-                        completed_mcp_call = True
-            if not call_outputs:
-                if completed_mcp_call:
-                    # An MCP connector response can contain completed mcp_call records without a
-                    # final assistant message. Continue from that response so the model receives
-                    # the connector result and produces its user-facing answer.
-                    db.commit()
-                    response = client.responses.create(model=os.getenv("OPENAI_MODEL", "gpt-5").strip() or "gpt-5", instructions=resolved_instructions, previous_response_id=getattr(response, "id"), input=[], max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS)
-                    continue
-                content = getattr(response, "output_text", None)
-                return (content.strip() if isinstance(content, str) and content.strip() else None), all_executions, None
-            db.commit()
-            response = client.responses.create(model=os.getenv("OPENAI_MODEL", "gpt-5").strip() or "gpt-5", instructions=resolved_instructions, previous_response_id=getattr(response, "id"), input=call_outputs, max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS)
-        raise RuntimeError("External capability call limit reached.")
+        client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+        instructions = agent_instructions_for_team(configuration, capabilities)
+        create = provider_request(client, instructions, capabilities)
+        response = create(input=(
+            "Private conversation history (latest bounded messages):\n" + json.dumps(conversation, ensure_ascii=False)
+            + "\n\nVerified shared team context retrieved for the latest request:\n" + json.dumps(prompt_team_context, ensure_ascii=False)
+        ))
+        return continue_agent_turn(create, response, instructions, capabilities, turn, db)
     except Exception as error:
         # Database rows already record individual call failures.  A generic provider failure is not exposed to chat users.
         raise HTTPException(502, "The configured agent capability could not complete this request.") from error
@@ -1648,21 +1710,46 @@ def approve_tool_execution(execution_id: str, payload: ApprovalInput, identity: 
         approval_id = approval.get("id") or approval.get("approval_request_id") or execution["provider_call_id"]
         if agent_mode() != "live" or not provider_state.get("response_id"):
             finish_execution(db, execution_id, "failed", error="Live MCP execution is unavailable in demo mode."); db.execute("UPDATE agent_turns SET state = ?, updated_at = ? WHERE id = ?", ("failed", now(), execution["turn_id"])); db.commit(); raise HTTPException(422, "Demo mode cannot execute external capabilities.")
+        configuration, capabilities = typed_team_configuration(db, execution["team_id"])
+        still_allowed = any(
+            server["id"] == execution["capability_id"] and server["enabled"] and execution["tool_name"] in server["allowed_tools"]
+            for server in capabilities["mcp_servers"]
+        )
+        if not still_allowed:
+            finish_execution(db, execution_id, "rejected", error="This MCP tool is no longer enabled for the team.")
+            db.execute("UPDATE agent_turns SET state = ?, updated_at = ? WHERE id = ?", ("completed", now(), execution["turn_id"]))
+            db.commit()
+            raise HTTPException(409, "This MCP tool is no longer enabled for the team.")
+        # Claim the approval before calling out, so approving twice cannot run the call twice.
+        claimed = db.execute("UPDATE agent_tool_executions SET state = 'running' WHERE id = ? AND state = 'awaiting_approval'", (execution_id,))
+        if not claimed.rowcount: raise HTTPException(409, "This tool execution is not awaiting approval.")
+        db.commit()
+        turn = {
+            "id": execution["turn_id"], "team_id": execution["team_id"], "conversation_id": execution["conversation_id"],
+            "configuration_revision": execution["config_revision"],
+        }
         try:
-            client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
-            resolved_instructions = provider_state.get("instructions")
-            if not isinstance(resolved_instructions, str) or not resolved_instructions:
-                configuration, capabilities = typed_team_configuration(db, execution["team_id"])
-                resolved_instructions = agent_instructions_for_team(configuration, capabilities)
-            response = client.responses.create(model=os.getenv("OPENAI_MODEL", "gpt-5").strip() or "gpt-5", instructions=resolved_instructions, previous_response_id=provider_state["response_id"], input=[{"type": "mcp_approval_response", "approval_request_id": approval_id, "approve": True}], max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS)
-            content = getattr(response, "output_text", None)
-            if not isinstance(content, str) or not content.strip(): raise RuntimeError("Provider did not return an assistant response after approval.")
+            instructions = provider_state.get("instructions") or agent_instructions_for_team(configuration, capabilities)
+            create = provider_request(OpenAI(api_key=os.environ["OPENAI_API_KEY"]), instructions, capabilities)
+            response = create(
+                previous_response_id=provider_state["response_id"],
+                input=[{"type": "mcp_approval_response", "approval_request_id": approval_id, "approve": True}],
+            )
+            content, _, approval_state = continue_agent_turn(create, response, instructions, capabilities, turn, db, approved_execution=execution)
+            if not content and not approval_state: raise RuntimeError("Provider did not return an assistant response after approval.")
         except Exception as error:
-            finish_execution(db, execution_id, "failed", error="Approved MCP call could not complete."); db.execute("UPDATE agent_turns SET state = ?, updated_at = ? WHERE id = ?", ("failed", now(), execution["turn_id"])); db.commit(); raise HTTPException(502, "Approved MCP call could not complete.") from error
+            db.execute("UPDATE agent_tool_executions SET state = 'failed', error = ?, completed_at = ? WHERE id = ? AND state = 'running'", ("Approved MCP call could not complete.", now(), execution_id))
+            db.execute("UPDATE agent_turns SET state = ?, updated_at = ? WHERE id = ?", ("failed", now(), execution["turn_id"])); db.commit(); raise HTTPException(502, "Approved MCP call could not complete.") from error
+        # The provider normally reports the approved call's output, which has already been recorded.
+        if db.execute("SELECT state FROM agent_tool_executions WHERE id = ?", (execution_id,)).fetchone()["state"] == "running":
+            finish_execution(db, execution_id, "succeeded", result={"approved": True})
+        if approval_state:
+            db.execute("UPDATE agent_turns SET state = ?, provider_state_json = ?, updated_at = ? WHERE id = ?", ("awaiting_approval", json.dumps(approval_state), now(), execution["turn_id"])); db.commit()
+            updated = [execution_from_row(row) for row in db.execute("SELECT * FROM agent_tool_executions WHERE turn_id = ? ORDER BY requested_at", (execution["turn_id"],))]
+            return {"turn": {**turn, "user_message": None, "assistant_message": None, "state": "awaiting_approval", "executions": updated}}
         assistant_message = {"id": identifier("message"), "conversation_id": execution["conversation_id"], "role": "assistant", "content": content.strip(), "created_at": now()}
         db.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (:id, :conversation_id, :role, :content, :created_at)", assistant_message)
         db.execute("UPDATE conversations SET last_activity_at = ? WHERE id = ?", (assistant_message["created_at"], execution["conversation_id"]))
-        finish_execution(db, execution_id, "succeeded", result={"approved": True})
         db.execute("UPDATE agent_turns SET assistant_message_id = ?, state = ?, provider_state_json = NULL, updated_at = ? WHERE id = ?", (assistant_message["id"], "completed", now(), execution["turn_id"])); db.execute("UPDATE agent_tool_executions SET assistant_message_id = ? WHERE turn_id = ?", (assistant_message["id"], execution["turn_id"])); db.commit()
         updated = [execution_from_row(row) for row in db.execute("SELECT * FROM agent_tool_executions WHERE turn_id = ? ORDER BY requested_at", (execution["turn_id"],))]
     return {"turn": {"id": execution["turn_id"], "conversation_id": execution["conversation_id"], "user_message": None, "assistant_message": assistant_message, "state": "completed", "configuration_revision": execution["config_revision"], "executions": updated}}
