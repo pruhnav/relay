@@ -101,6 +101,8 @@ docker compose down
 
 These are local demo credentials only.
 
+After 5 wrong passwords for an account, or 30 across all accounts, sign-in from that address pauses for 5 minutes. Behind a reverse proxy, start Uvicorn with `--forwarded-allow-ips` set to the proxy's address; otherwise every visitor shares the proxy's limit.
+
 ## Explore shared knowledge
 
 The initial shared-memory records live in [`app/data/data.json`](app/data/data.json). They include completed authentication work, an Expense API handoff, dashboard work, and an unresolved PostgreSQL/MongoDB conflict.
