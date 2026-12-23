@@ -81,8 +81,22 @@ def verify_password(password: str, encoded: str | None) -> bool:
         return False
 
 
+class ClosingConnection(sqlite3.Connection):
+    """A connection that also closes when its ``with`` block ends.
+
+    sqlite3's own context manager only commits or rolls back, which left one open
+    connection per request until garbage collection and locked the file on Windows.
+    """
+
+    def __exit__(self, *exc_info) -> bool:
+        try:
+            return super().__exit__(*exc_info)
+        finally:
+            self.close()
+
+
 def connect() -> sqlite3.Connection:
-    connection = sqlite3.connect(DATABASE_PATH)
+    connection = sqlite3.connect(DATABASE_PATH, factory=ClosingConnection)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection

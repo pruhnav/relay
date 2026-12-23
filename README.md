@@ -135,6 +135,17 @@ compose.yaml            Containerized development service
 Dockerfile              Development image and Python dependencies
 ```
 
+## Running the tests
+
+With Python 3.12, from the project root:
+
+```sh
+pip install -r requirements.txt
+python -m unittest discover -s tests
+```
+
+No API key is needed: the AI provider is simulated. GitHub runs the same tests on Linux and Windows, and starts the Docker service, for every pull request.
+
 ## Data behavior
 
 SQLite data is stored at `app/team_memory.db` and is bind-mounted with the project. The canonical records from `app/data/data.json` are loaded only when shared memory is empty, so normal restarts preserve conversations, published work, and administrator configuration.
