@@ -237,6 +237,11 @@ def initialize() -> None:
                 expires_at TEXT NOT NULL,
                 revoked_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                key TEXT PRIMARY KEY,
+                attempts INTEGER NOT NULL,
+                last_attempt_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS agent_configurations (
                 team_id TEXT PRIMARY KEY REFERENCES teams(id),
                 system_prompt TEXT NOT NULL,

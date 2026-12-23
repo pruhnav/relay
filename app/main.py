@@ -7,7 +7,9 @@ import os
 import re
 import secrets
 import ipaddress
+import math
 import socket
+import time
 import uuid
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
@@ -55,6 +57,11 @@ DEFAULT_CONVERSATION_TITLE = "New research conversation"
 PLACEHOLDER_API_KEY = "replace_with_your_openai_api_key"
 SESSION_COOKIE_NAME = "relay_session"
 SESSION_TTL_DAYS = 7
+# Failed sign-ins allowed before a cooldown: per account from one address, and per address
+# across all accounts so that one password cannot be tried against everyone.
+MAX_ACCOUNT_LOGIN_ATTEMPTS = 5
+MAX_ADDRESS_LOGIN_ATTEMPTS = 30
+LOGIN_COOLDOWN_SECONDS = 5 * 60
 DEFAULT_MESSAGE_PAGE_LIMIT = 50
 MAX_MESSAGE_PAGE_LIMIT = 100
 MAX_DOCUMENT_BYTES = 48 * 1024
@@ -1092,10 +1099,43 @@ async def runloop_test(identity: dict = Depends(current_identity)):
         return JSONResponse(status_code=502, content={"success": False, "error": str(error)})
 
 
+def reserve_login_attempt(db, limits: dict[str, int]) -> None:
+    """Count this sign-in as failed before checking the password, or refuse it with a 429.
+
+    Counting first, in one write transaction, means parallel guesses cannot slip past the limit.
+    Refused attempts are not counted, so waiting out the cooldown always works.
+    """
+    current = time.time()
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("DELETE FROM login_attempts WHERE last_attempt_at <= ?", (current - LOGIN_COOLDOWN_SECONDS,))
+    waits = []
+    for key, limit in limits.items():
+        row = db.execute("SELECT attempts, last_attempt_at FROM login_attempts WHERE key = ?", (key,)).fetchone()
+        if row and row["attempts"] >= limit:
+            waits.append(row["last_attempt_at"] + LOGIN_COOLDOWN_SECONDS - current)
+    if waits:
+        seconds = max(1, math.ceil(max(waits)))
+        minutes = math.ceil(seconds / 60)
+        raise HTTPException(
+            429, f"Too many sign-in attempts. Try again in {minutes} minute{'' if minutes == 1 else 's'}.",
+            headers={"Retry-After": str(seconds)},
+        )
+    for key in limits:
+        db.execute(
+            """INSERT INTO login_attempts (key, attempts, last_attempt_at) VALUES (?, 1, ?)
+               ON CONFLICT(key) DO UPDATE SET attempts = attempts + 1, last_attempt_at = excluded.last_attempt_at""",
+            (key, current),
+        )
+    db.commit()
+
+
 @app.post("/api/auth/login")
 def login(payload: LoginInput, response: Response, request: Request) -> dict:
     email = payload.email.strip().lower()
+    address = request.client.host if request.client else "unknown"
+    account_key, address_key = f"account:{address}:{email}", f"address:{address}"
     with connect() as db:
+        reserve_login_attempt(db, {account_key: MAX_ACCOUNT_LOGIN_ATTEMPTS, address_key: MAX_ADDRESS_LOGIN_ATTEMPTS})
         user = db.execute(
             """SELECT u.*, t.name AS team_name FROM users u JOIN teams t ON t.id = u.team_id
                WHERE lower(u.email) = ?""",
@@ -1103,6 +1143,10 @@ def login(payload: LoginInput, response: Response, request: Request) -> dict:
         ).fetchone()
         if not user or not verify_password(payload.password, user["password_hash"]):
             raise HTTPException(401, "Invalid company credentials.")
+        # A correct password clears the account's count, but only takes back its own attempt for
+        # the address. Otherwise one valid account could be used to keep guessing at the others.
+        db.execute("DELETE FROM login_attempts WHERE key = ?", (account_key,))
+        db.execute("UPDATE login_attempts SET attempts = attempts - 1 WHERE key = ? AND attempts > 0", (address_key,))
         existing_session = request.cookies.get(SESSION_COOKIE_NAME)
         if existing_session:
             db.execute("UPDATE authentication_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", (now(), existing_session))
