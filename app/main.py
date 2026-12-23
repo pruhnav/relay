@@ -52,6 +52,7 @@ RECENT_HISTORY_LIMIT = 12
 MAX_HISTORY_CHARS = 18_000
 MAX_CONTEXT_CHARS = 18_000
 DEFAULT_CONVERSATION_TITLE = "New research conversation"
+PLACEHOLDER_API_KEY = "replace_with_your_openai_api_key"
 SESSION_COOKIE_NAME = "relay_session"
 SESSION_TTL_DAYS = 7
 DEFAULT_MESSAGE_PAGE_LIMIT = 50
@@ -439,7 +440,9 @@ def general_response(content: str) -> str:
 
 
 def agent_mode() -> str:
-    return "live" if OpenAI is not None and bool(os.getenv("OPENAI_API_KEY", "").strip()) else "demo"
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    # An unedited copy of .env.example has no usable key, so it belongs in demo mode.
+    return "live" if OpenAI is not None and key and key != PLACEHOLDER_API_KEY else "demo"
 
 
 def truncate_text(value: str | None, maximum: int) -> str | None:
