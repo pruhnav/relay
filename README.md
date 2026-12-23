@@ -151,6 +151,7 @@ Relay validates remote endpoints and blocks non-HTTPS, local, private, link-loca
 ```text
 app/main.py             FastAPI routes, retrieval, authorization, and capability execution
 app/database.py         SQLite schema, migrations, demo accounts, and capability seeds
+app/retrieval.py        Ranking of shared-memory records against a question
 app/data/data.json      Canonical seeded shared-memory records
 app/static/             Browser UI
 docs/interface-contract.json  API and behavior contract
