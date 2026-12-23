@@ -27,8 +27,8 @@ except ImportError:  # Keep the demo usable if the optional provider is unavaila
     OpenAI = None  # type: ignore[assignment,misc]
 
 from .database import connect, initialize, row_dict, verify_password
-from .retrieval import rank_records
 from .runloop_service import RunloopConfigurationError, RunloopServiceError, run_runloop_smoke_test
+from .retrieval import rank_records
 
 
 SharedContextType = Literal["chat", "artifact"]
