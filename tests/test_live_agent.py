@@ -141,6 +141,87 @@ class LiveAgentTests(RelayTestCase):
         self.assertEqual(provider.requests[1]["input"], [{"type": "mcp_approval_response", "approval_request_id": "approval-1", "approve": True}])
         self.assertEqual(self.client.post(url, json={"approved": True}).status_code, 409)
 
+    def approved_call(self, approval_id="approval-1", **values):
+        return SimpleNamespace(type="mcp_call", id="call-1", approval_request_id=approval_id, server_label="deepwiki_docs",
+                               name="read_wiki_structure", arguments="{}", output="Five sections", error=None, **values)
+
+    def test_follow_up_requests_send_the_tools_again(self):
+        provider, url = self.request_approval(reply("Done."))
+
+        self.client.post(url, json={"approved": True})
+
+        self.assertIn("deepwiki_docs", [tool.get("server_label") for tool in provider.requests[1]["tools"]])
+        self.assertEqual(provider.requests[1]["tools"], provider.requests[0]["tools"])
+
+    def test_approved_call_output_is_recorded_once(self):
+        _, url = self.request_approval(reply("Five sections.", self.approved_call(), SimpleNamespace(type="message")))
+
+        turn = self.client.post(url, json={"approved": True}).json()["turn"]
+
+        self.assertEqual([(item["state"], item["result"]) for item in turn["executions"]], [("succeeded", "Five sections")])
+
+    def test_answer_can_need_a_second_approval(self):
+        second = SimpleNamespace(type="mcp_approval_request", id="approval-2", server_label="deepwiki_docs", name="read_wiki_contents", arguments="{}")
+        provider, url = self.request_approval(
+            reply(None, self.approved_call(), second, response_id="response-2"), reply("Here is the page."),
+        )
+
+        turn = self.client.post(url, json={"approved": True}).json()["turn"]
+
+        self.assertEqual(turn["state"], "awaiting_approval")
+        self.assertEqual([item["state"] for item in turn["executions"]], ["succeeded", "awaiting_approval"])
+        final = self.client.post(f"/api/tool-executions/{turn['executions'][1]['id']}/approve", json={"approved": True}).json()["turn"]
+        self.assertEqual(final["assistant_message"]["content"], "Here is the page.")
+        self.assertEqual(provider.requests[2]["previous_response_id"], "response-2")
+        self.assertEqual(provider.requests[2]["input"][0]["approval_request_id"], "approval-2")
+
+    def test_approving_twice_at_once_runs_the_call_once(self):
+        provider, url = self.request_approval(reply("Done."), reply("Done again."))
+        nested = []
+        create = provider.responses.create
+
+        def approve_again_while_running(**request):
+            if not nested:
+                nested.append(None)
+                nested[0] = self.client.post(url, json={"approved": True}).status_code
+            return create(**request)
+
+        provider.responses.create = approve_again_while_running
+        self.assertEqual(self.client.post(url, json={"approved": True}).status_code, 200)
+        self.assertEqual(nested, [409])
+        self.assertEqual(len(provider.requests), 2)
+
+    def test_tool_disabled_while_waiting_is_not_run(self):
+        provider, url = self.request_approval()
+        with database.connect() as db:
+            db.execute("UPDATE agent_mcp_servers SET enabled = 0 WHERE label = 'deepwiki_docs'")
+
+        self.assertEqual(self.client.post(url, json={"approved": True}).status_code, 409)
+        self.assertEqual(len(provider.requests), 1)
+
+    def test_provider_failure_after_approval_is_recorded(self):
+        _, url = self.request_approval(RuntimeError("secret provider detail"))
+
+        response = self.client.post(url, json={"approved": True})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("secret provider detail", response.text)
+        self.assertEqual(self.rows("SELECT state FROM agent_tool_executions"), [{"state": "failed"}])
+
+    def test_repeated_tool_calls_end_with_an_answer(self):
+        def call(index):
+            return reply(None, SimpleNamespace(type="function_call", name="search_github_repositories", call_id=f"call-{index}", arguments='{"q": "x"}'))
+
+        rounds = main.MAX_EXTERNAL_CALLS - 1
+        provider = self.script(*[call(index) for index in range(rounds)], reply("Here is what I found."))
+        self.serve_tool(lambda request: httpx.Response(200, json={}))
+
+        response = self.send("Search until you find it")
+
+        self.assertEqual(response.json()["assistant_message"]["content"], "Here is what I found.")
+        self.assertEqual(provider.requests[-1]["tool_choice"], "none")
+        self.assertNotIn("tool_choice", provider.requests[-2])
+
     def test_rejected_call_never_reaches_the_provider(self):
         provider, url = self.request_approval()
 
