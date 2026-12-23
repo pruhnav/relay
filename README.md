@@ -104,6 +104,8 @@ Leave `RELAY_DEMO_ACCOUNTS` unset. On first start Relay creates one administrato
 
 These settings apply only while no administrator exists. Changing them later does not change an existing account.
 
+Then sign in, open **Agent configuration**, and add people under **Team members**. Relay shows a temporary password for each one to pass on. Administrators can also change roles, reset passwords, and deactivate accounts there. Everyone can change their own password from the bottom of the left rail.
+
 If you have already run the demo, its accounts and data stay in `app/team_memory.db`. Start your own team with a new database: stop Relay and move that file somewhere else first.
 
 ## Demo accounts

@@ -106,6 +106,8 @@
       .conversation-nav { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; align-content: initial; gap: 4px; overflow-x: hidden; overflow-y: auto; padding: 0 2px; scrollbar-gutter: stable; }
       .conversation { flex: 0 0 auto; min-height: 38px; line-height: 18px; }
       .rail-foot { flex: 0 0 auto; }
+      #member-list { margin-top: 12px; }
+      .account-actions { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; }
       .admin-dialog, .entry-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid #49434e; border-radius: 14px; background: #242126; color: #f7f5f2; box-shadow: 0 25px 80px #000b; }
       .entry-dialog { width: min(620px, calc(100vw - 32px)); }
       .admin-dialog::backdrop, .entry-dialog::backdrop { background: #08070ab8; backdrop-filter: blur(2px); }
@@ -191,7 +193,7 @@
           <div class="person-button" aria-label="Signed in user">
             <span class="avatar" id="active-user-avatar">A</span>
             <span class="person-copy"><strong id="active-user-name">Loading…</strong><small id="active-team-name"></small></span>
-            <button class="logout-button" id="logout-button" type="button">Log out</button>
+            <span class="account-actions"><button class="logout-button" id="open-password" type="button">Password</button><button class="logout-button" id="logout-button" type="button">Log out</button></span>
           </div>
         </div>
       </aside>
@@ -261,6 +263,10 @@
           <button class="close-button" id="close-admin" type="button" aria-label="Close configuration">×</button>
         </div>
         <p class="dialog-intro">These team-wide instructions and resources are loaded for every member’s next Relay response.</p>
+        <section class="admin-section" aria-labelledby="members-title">
+          <div class="section-heading"><div><p class="eyebrow">ACCOUNTS</p><h3 id="members-title">Team members</h3></div><button class="secondary-button" id="new-member" type="button">+ Add member</button></div>
+          <div class="config-entry-list" id="member-list" aria-live="polite"></div>
+        </section>
         <section class="admin-section" aria-labelledby="policy-title">
           <div class="section-heading"><div><p class="eyebrow">TEAM POLICY</p><h3 id="policy-title">Base instructions</h3></div><span class="team-wide-chip">All users</span></div>
           <label for="system-prompt">System prompt<textarea id="system-prompt" rows="6" maxlength="12000" placeholder="Set the shared operating instructions for Relay."></textarea></label>
@@ -278,6 +284,33 @@
           </div>
           <div class="config-entry-list" id="config-entry-list" aria-live="polite"></div>
         </section>
+      </form>
+    </dialog>
+    <dialog class="entry-dialog" id="member-dialog" aria-labelledby="member-title">
+      <form id="member-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">ACCOUNTS</p><h2 id="member-title">Add member</h2></div><button class="close-button" data-close-dialog type="button" aria-label="Close">×</button></div>
+        <p class="dialog-intro">Relay creates a temporary password for you to pass on.</p>
+        <label for="member-name">Name<input id="member-name" maxlength="120" required autocomplete="off" /></label>
+        <label for="member-email">Email<input id="member-email" type="email" maxlength="254" required autocomplete="off" /></label>
+        <label for="member-role">Role<select id="member-role"><option value="member">Member</option><option value="admin">Administrator</option></select></label>
+        <div class="dialog-actions"><p id="member-error" role="alert"></p><button class="cancel-button" data-close-dialog type="button">Cancel</button><button class="submit-share" type="submit">Add member</button></div>
+      </form>
+    </dialog>
+    <dialog class="entry-dialog" id="credential-dialog" aria-labelledby="credential-title">
+      <form method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">ACCOUNTS</p><h2 id="credential-title">Temporary password</h2></div></div>
+        <p class="dialog-intro" id="credential-intro"></p>
+        <label for="credential-password">Temporary password<input id="credential-password" readonly /></label>
+        <div class="dialog-actions"><p id="credential-status" role="status"></p><button class="cancel-button" id="copy-credential" type="button">Copy</button><button class="submit-share" type="submit">Done</button></div>
+      </form>
+    </dialog>
+    <dialog class="entry-dialog" id="password-dialog" aria-labelledby="password-title">
+      <form id="password-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">YOUR ACCOUNT</p><h2 id="password-title">Change password</h2></div><button class="close-button" data-close-dialog type="button" aria-label="Close">×</button></div>
+        <p class="dialog-intro">This signs you out on your other devices.</p>
+        <label for="current-password">Current password<input id="current-password" type="password" autocomplete="current-password" required /></label>
+        <label for="new-password">New password <span class="optional">at least 12 characters</span><input id="new-password" type="password" autocomplete="new-password" minlength="12" required /></label>
+        <div class="dialog-actions"><p id="password-error" role="alert"></p><button class="cancel-button" data-close-dialog type="button">Cancel</button><button class="submit-share" type="submit">Change password</button></div>
       </form>
     </dialog>
     <dialog class="entry-dialog" id="entry-dialog" aria-labelledby="entry-title">

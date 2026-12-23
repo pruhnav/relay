@@ -204,12 +204,12 @@ def create_demo_accounts(db: sqlite3.Connection, *, upgrading_accounts: bool) ->
 
 def create_first_administrator(db: sqlite3.Connection) -> None:
     """Give a new installation one administrator, from the environment or with a generated password."""
-    if db.execute("SELECT 1 FROM users WHERE team_id = ? AND role = 'admin' LIMIT 1", (DEMO_TEAM_ID,)).fetchone():
+    if db.execute("SELECT 1 FROM users WHERE team_id = ? AND role = 'admin' AND disabled_at IS NULL LIMIT 1", (DEMO_TEAM_ID,)).fetchone():
         return
     email = (os.getenv("RELAY_ADMIN_EMAIL", "").strip() or DEFAULT_ADMIN_EMAIL).lower()
     existing = db.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
     if existing:
-        db.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing["id"],))
+        db.execute("UPDATE users SET role = 'admin', disabled_at = NULL WHERE id = ?", (existing["id"],))
         logger.warning("No administrator was found, so the existing account %s is now the administrator.", email)
         return
     chosen = os.getenv("RELAY_ADMIN_PASSWORD", "")
@@ -228,7 +228,7 @@ def create_first_administrator(db: sqlite3.Connection) -> None:
 
 def warn_about_public_passwords(db: sqlite3.Connection) -> None:
     """Demo accounts from an earlier run keep working, but their default passwords are public."""
-    stored = {row["id"]: row["password_hash"] for row in db.execute("SELECT id, password_hash FROM users")}
+    stored = {row["id"]: row["password_hash"] for row in db.execute("SELECT id, password_hash FROM users WHERE disabled_at IS NULL")}
     exposed = [email for user_id, _, email, password, _ in DEMO_USERS if verify_password(password, stored.get(user_id))]
     if exposed:
         logger.warning(
@@ -257,7 +257,8 @@ def initialize(*, demo_accounts: bool = False) -> None:
                 name TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
                 password_hash TEXT,
-                role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('admin', 'member'))
+                role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('admin', 'member')),
+                disabled_at TEXT
             );
             CREATE TABLE IF NOT EXISTS conversations (
                 id TEXT PRIMARY KEY,
@@ -446,6 +447,8 @@ def initialize(*, demo_accounts: bool = False) -> None:
             db.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
         if "role" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'")
+        if "disabled_at" not in user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN disabled_at TEXT")
 
         configuration_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_configurations)")}
         if "revision" not in configuration_columns:
