@@ -44,7 +44,27 @@ Relay runs entirely in Docker. From a fresh clone:
 
 4. Open [http://localhost:8000](http://localhost:8000).
 
-The service is named `dev`, bind-mounts this project at `/workspace`, and publishes port `8000`.
+The service is named `dev`, bind-mounts this project at `/workspace`, and publishes port `8000` to this machine only. Other devices on your network cannot reach it.
+
+### Allowing remote access
+
+> **Warning:** the demo passwords below are public. Anyone who can reach Relay can sign in with them, including as the administrator, and use your OpenAI key. Change or remove the demo accounts before you let other people connect.
+
+1. Add the address to listen on to `.env`. `0.0.0.0` accepts connections on every network interface; use a specific address of this machine to limit it to one network.
+
+   ```dotenv
+   RELAY_BIND_ADDRESS=0.0.0.0
+   ```
+
+2. Recreate the service:
+
+   ```sh
+   docker compose up --detach
+   ```
+
+3. Put an HTTPS reverse proxy in front of Relay and set `RELAY_COOKIE_SECURE=true`. Without HTTPS, passwords and session cookies cross the network unencrypted.
+
+To go back to local access only, remove `RELAY_BIND_ADDRESS` and recreate the service.
 
 ### Keys and environment variables
 
@@ -53,6 +73,7 @@ The service is named `dev`, bind-mounts this project at `/workspace`, and publis
 | `OPENAI_API_KEY` | Live Relay responses and live HTTP/MCP capability calls | Yes for the full hackathon demo |
 | `OPENAI_MODEL` | Override the default `gpt-5` model | No |
 | `RELAY_TOOL_HEADER_ENV_ALLOWLIST` and the referenced key variables | A custom administrator-created HTTP tool that requires an API-key header | No |
+| `RELAY_BIND_ADDRESS` | [Remote access](#allowing-remote-access); the default is `127.0.0.1` | No |
 | `RELAY_COOKIE_SECURE=true` | An HTTPS deployment | No; leave unset locally |
 
 If no `OPENAI_API_KEY` is provided, Relay starts in **demo mode**. Judges can still sign in, browse shared memory, inspect the admin configuration, and explore the UI, but Relay cannot produce live model responses or call external tools/MCP servers.
