@@ -31,6 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: cp .env.example .env
+      - name: Check that only this machine can reach the service by default
+        run: |
+          test "$(docker compose config --format json | jq -r '.services.dev.ports[0].host_ip')" = 127.0.0.1
+          test "$(RELAY_BIND_ADDRESS=0.0.0.0 docker compose config --format json | jq -r '.services.dev.ports[0].host_ip')" = 0.0.0.0
       - run: docker compose up --build --detach
       - name: Wait for the service to be healthy
         run: |
