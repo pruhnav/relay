@@ -34,6 +34,8 @@ Relay runs entirely in Docker. From a fresh clone:
    OPENAI_API_KEY=your_openai_api_key
    ```
 
+   To explore the demo team, also uncomment `RELAY_DEMO_ACCOUNTS=true`. For your own team, see [Set up Relay for your own team](#set-up-relay-for-your-own-team).
+
    `.env` is intentionally ignored by Git and must not be committed.
 
 3. Build and start the development service:
@@ -51,6 +53,8 @@ The service is named `dev`, bind-mounts this project at `/workspace`, and publis
 | Variable | Needed for | Required? |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | Live Relay responses and live HTTP/MCP capability calls | Yes for the full hackathon demo |
+| `RELAY_DEMO_ACCOUNTS=true` | Creating the demo accounts and sample team memory | Yes for the hackathon demo |
+| `RELAY_TEAM_NAME`, `RELAY_ADMIN_NAME`, `RELAY_ADMIN_EMAIL`, `RELAY_ADMIN_PASSWORD` | [Your own team](#set-up-relay-for-your-own-team) | No |
 | `OPENAI_MODEL` | Override the default `gpt-5` model | No |
 | `RELAY_TOOL_HEADER_ENV_ALLOWLIST` and the referenced key variables | A custom administrator-created HTTP tool that requires an API-key header | No |
 | `RELAY_COOKIE_SECURE=true` | An HTTPS deployment | No; leave unset locally |
@@ -70,7 +74,20 @@ docker compose exec -T dev python -c "import urllib.request; print(urllib.reques
 docker compose down
 ```
 
+## Set up Relay for your own team
+
+Leave `RELAY_DEMO_ACCOUNTS` unset. On first start Relay creates one administrator and an empty team memory.
+
+- **Choose the credentials:** set `RELAY_ADMIN_EMAIL` and `RELAY_ADMIN_PASSWORD` (at least 12 characters) in `.env` before the first start.
+- **Generate them:** leave `RELAY_ADMIN_PASSWORD` out. Relay prints a random password once; read it with `docker compose logs dev`. The email is `admin@relay.local` unless you set one.
+
+These settings apply only while no administrator exists. Changing them later does not change an existing account.
+
+If you have already run the demo, its accounts and data stay in `app/team_memory.db`. Start your own team with a new database: stop Relay and move that file somewhere else first.
+
 ## Demo accounts
+
+These exist only when `RELAY_DEMO_ACCOUNTS=true`.
 
 | User | Role | Email | Password |
 | --- | --- | --- | --- |
@@ -148,7 +165,7 @@ No API key is needed: the AI provider is simulated. GitHub runs the same tests o
 
 ## Data behavior
 
-SQLite data is stored at `app/team_memory.db` and is bind-mounted with the project. The canonical records from `app/data/data.json` are loaded only when shared memory is empty, so normal restarts preserve conversations, published work, and administrator configuration.
+SQLite data is stored at `app/team_memory.db` and is bind-mounted with the project. With demo accounts on, the canonical records from `app/data/data.json` are loaded when shared memory is empty, so normal restarts preserve conversations, published work, and administrator configuration.
 
 ## Demo
 

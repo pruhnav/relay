@@ -5,15 +5,20 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import os
 import secrets
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 
+logger = logging.getLogger("relay")
+
 DATABASE_PATH = Path(__file__).resolve().parent / "team_memory.db"
 SHARED_CONTEXT_JSON = Path(__file__).resolve().parent / "data" / "data.json"
 
+# The one team this installation serves. The id predates custom team names.
 DEMO_TEAM_ID = "team-northstar"
 DEMO_TEAM_NAME = "Northstar Consulting"
 # These are intentionally demo-only credentials. Passwords are never returned from the API.
@@ -23,10 +28,15 @@ DEMO_USERS = (
     ("bob", "Bob", "bob@northstar.consulting", "Northstar-Bob-2026!", "member"),
 )
 
+DEFAULT_TEAM_NAME = "My team"
+DEFAULT_ADMIN_NAME = "Admin"
+DEFAULT_ADMIN_EMAIL = "admin@relay.local"
+MIN_PASSWORD_LENGTH = 12
+
 USER_NAME_TO_ID = {name: user_id for user_id, name, *_ in DEMO_USERS}
 
 DEFAULT_TEAM_SYSTEM_PROMPT = (
-    "Help Northstar Consulting users with careful, useful research and delivery guidance. "
+    "Help {team} users with careful, useful research and delivery guidance. "
     "Follow the team-managed tools, skills, documents, and templates when they are relevant."
 )
 
@@ -166,8 +176,73 @@ def migrate_legacy_schema(db: sqlite3.Connection) -> None:
             db.execute("DROP TABLE activity_events")
 
 
-def initialize() -> None:
-    """Create the schema and a stable consulting-team demo dataset once."""
+def create_demo_accounts(db: sqlite3.Connection, *, upgrading_accounts: bool) -> None:
+    existing_user_ids = {row["id"] for row in db.execute("SELECT id FROM users")}
+    for user_id, name, email, password, role in DEMO_USERS:
+        # Demo defaults apply to new accounts only; anything changed on an
+        # existing account is preserved across restarts.
+        if user_id not in existing_user_ids:
+            db.execute(
+                "INSERT INTO users (id, team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, DEMO_TEAM_ID, name, email, hash_password(password), role),
+            )
+        elif upgrading_accounts:
+            db.execute(
+                "UPDATE users SET password_hash = COALESCE(password_hash, ?), role = ? WHERE id = ?",
+                (hash_password(password), role, user_id),
+            )
+
+    remaps = (("person-a", "john"), ("person-b", "mary"))
+    for old_id, new_id in remaps:
+        if old_id in existing_user_ids:
+            db.execute("UPDATE conversations SET user_id = ? WHERE user_id = ?", (new_id, old_id))
+            db.execute("UPDATE shared_context_records SET source_user_id = ? WHERE source_user_id = ?", (new_id, old_id))
+            db.execute("UPDATE user_sessions SET user_id = ? WHERE user_id = ?", (new_id, old_id))
+            db.execute("UPDATE authentication_sessions SET user_id = ? WHERE user_id = ?", (new_id, old_id))
+            db.execute("DELETE FROM users WHERE id = ?", (old_id,))
+
+
+def create_first_administrator(db: sqlite3.Connection) -> None:
+    """Give a new installation one administrator, from the environment or with a generated password."""
+    if db.execute("SELECT 1 FROM users WHERE team_id = ? AND role = 'admin' LIMIT 1", (DEMO_TEAM_ID,)).fetchone():
+        return
+    email = (os.getenv("RELAY_ADMIN_EMAIL", "").strip() or DEFAULT_ADMIN_EMAIL).lower()
+    existing = db.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
+    if existing:
+        db.execute("UPDATE users SET role = 'admin' WHERE id = ?", (existing["id"],))
+        logger.warning("No administrator was found, so the existing account %s is now the administrator.", email)
+        return
+    chosen = os.getenv("RELAY_ADMIN_PASSWORD", "")
+    if chosen and len(chosen) < MIN_PASSWORD_LENGTH:
+        raise RuntimeError(f"RELAY_ADMIN_PASSWORD must have at least {MIN_PASSWORD_LENGTH} characters.")
+    password = chosen or secrets.token_urlsafe(18)
+    db.execute(
+        "INSERT INTO users (id, team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, 'admin')",
+        (f"user-{secrets.token_hex(6)}", DEMO_TEAM_ID, os.getenv("RELAY_ADMIN_NAME", "").strip() or DEFAULT_ADMIN_NAME, email, hash_password(password)),
+    )
+    if chosen:
+        logger.warning("Created the first administrator: %s, with the password from RELAY_ADMIN_PASSWORD.", email)
+    else:
+        logger.warning("Created the first administrator. This password is shown only once.\n  Email:    %s\n  Password: %s", email, password)
+
+
+def warn_about_public_passwords(db: sqlite3.Connection) -> None:
+    """Demo accounts from an earlier run keep working, but their default passwords are public."""
+    stored = {row["id"]: row["password_hash"] for row in db.execute("SELECT id, password_hash FROM users")}
+    exposed = [email for user_id, _, email, password, _ in DEMO_USERS if verify_password(password, stored.get(user_id))]
+    if exposed:
+        logger.warning(
+            "These demo accounts still accept the public passwords from README.md: %s. Do not let other people reach this installation.",
+            ", ".join(exposed),
+        )
+
+
+def demo_accounts_enabled() -> bool:
+    return os.getenv("RELAY_DEMO_ACCOUNTS", "").strip().lower() in {"1", "true", "yes"}
+
+
+def initialize(*, demo_accounts: bool = False) -> None:
+    """Create or upgrade the schema, then the demo team or this installation's first administrator."""
     with connect() as db:
         migrate_legacy_schema(db)
         db.executescript(
@@ -419,36 +494,24 @@ def initialize() -> None:
                 """
             )
 
-        db.execute("INSERT OR IGNORE INTO teams (id, name) VALUES (?, ?)", (DEMO_TEAM_ID, DEMO_TEAM_NAME))
-        db.execute("UPDATE teams SET name = ? WHERE id = ?", (DEMO_TEAM_NAME, DEMO_TEAM_ID))
-        existing_user_ids = {row["id"] for row in db.execute("SELECT id FROM users")}
-        for user_id, name, email, password, role in DEMO_USERS:
-            # Demo defaults apply to new accounts only; anything changed on an
-            # existing account is preserved across restarts.
-            if user_id not in existing_user_ids:
-                db.execute(
-                    "INSERT INTO users (id, team_id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)",
-                    (user_id, DEMO_TEAM_ID, name, email, hash_password(password), role),
-                )
-            elif upgrading_accounts:
-                db.execute(
-                    "UPDATE users SET password_hash = COALESCE(password_hash, ?), role = ? WHERE id = ?",
-                    (hash_password(password), role, user_id),
-                )
+        team_name = DEMO_TEAM_NAME if demo_accounts else os.getenv("RELAY_TEAM_NAME", "").strip()
+        db.execute("INSERT OR IGNORE INTO teams (id, name) VALUES (?, ?)", (DEMO_TEAM_ID, team_name or DEFAULT_TEAM_NAME))
+        if team_name:
+            db.execute("UPDATE teams SET name = ? WHERE id = ?", (team_name, DEMO_TEAM_ID))
+        team_name = db.execute("SELECT name FROM teams WHERE id = ?", (DEMO_TEAM_ID,)).fetchone()["name"]
+        if demo_accounts:
+            create_demo_accounts(db, upgrading_accounts=upgrading_accounts)
+        else:
+            create_first_administrator(db)
+            warn_about_public_passwords(db)
 
-        remaps = (("person-a", "john"), ("person-b", "mary"))
-        for old_id, new_id in remaps:
-            if old_id in existing_user_ids:
-                db.execute("UPDATE conversations SET user_id = ? WHERE user_id = ?", (new_id, old_id))
-                db.execute("UPDATE shared_context_records SET source_user_id = ? WHERE source_user_id = ?", (new_id, old_id))
-                db.execute("UPDATE user_sessions SET user_id = ? WHERE user_id = ?", (new_id, old_id))
-                db.execute("UPDATE authentication_sessions SET user_id = ? WHERE user_id = ?", (new_id, old_id))
-                db.execute("DELETE FROM users WHERE id = ?", (old_id,))
-
+        owner = db.execute(
+            "SELECT id FROM users WHERE team_id = ? ORDER BY role = 'admin' DESC, id LIMIT 1", (DEMO_TEAM_ID,)
+        ).fetchone()
         db.execute(
             """INSERT OR IGNORE INTO agent_configurations (team_id, system_prompt, updated_at, updated_by)
                VALUES (?, ?, ?, ?)""",
-            (DEMO_TEAM_ID, DEFAULT_TEAM_SYSTEM_PROMPT, "2026-08-29T00:00:00Z", "john"),
+            (DEMO_TEAM_ID, DEFAULT_TEAM_SYSTEM_PROMPT.format(team=team_name), "2026-08-29T00:00:00Z", owner["id"]),
         )
 
         # Seed the admin-owned capability layer once. This never replaces the data branch's
@@ -481,7 +544,8 @@ def initialize() -> None:
                 (DEMO_TEAM_ID, DEFAULT_CONFIGURATION_SEED_VERSION, DEFAULT_CONFIGURATION_TIMESTAMP),
             )
 
-        seed_shared_context(db)
+        if demo_accounts:
+            seed_shared_context(db)
         db.commit()
 
 

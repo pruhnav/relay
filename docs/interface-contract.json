@@ -2,7 +2,7 @@
   "version": "2.1.0",
   "title": "Shared Team AI Agent — Shared Context and Executable Admin Capabilities API",
   "assumptions": [
-    "Northstar Consulting has three seeded members: John, Mary, and Bob. John is the only administrator; Mary and Bob are regular members.",
+    "With RELAY_DEMO_ACCOUNTS=true, Northstar Consulting has three seeded members: John, Mary, and Bob. Otherwise the first start creates one administrator and no seed data. John is the only administrator; Mary and Bob are regular members.",
     "Canonical shared-context fixture data lives in app/data/data.json and is loaded into SQLite (team_memory.db) on first startup when shared_context_records is empty.",
     "Shared team context uses a single SharedContextRecord model with type chat or artifact. Tasks, decisions, blockers, and work status are inferred by the agent at retrieval time, not stored as separate entities or status fields.",
     "The browser must treat the server's explicit capability flag as authoritative for admin-panel visibility.",
@@ -10,7 +10,7 @@
     "Administrators manage Markdown and SKILL.md references, prompt templates, HTTP function tools, and validated remote MCP servers. These capabilities are independent of the canonical shared-memory seed data."
   ],
   "resources": {
-    "User": {"id": "string", "team_id": "string", "name": "John|Mary|Bob", "email": "string", "role": "admin|member"},
+    "User": {"id": "string", "team_id": "string", "name": "string", "email": "string", "role": "admin|member"},
     "AuthenticatedUser": {"user": "User", "team": {"id": "string", "name": "string"}, "capabilities": {"admin_configuration": "boolean"}},
     "SharedContextRecord": {
       "id": "string",

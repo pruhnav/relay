@@ -26,7 +26,7 @@ try:
 except ImportError:  # Keep the demo usable if the optional provider is unavailable.
     OpenAI = None  # type: ignore[assignment,misc]
 
-from .database import connect, initialize, row_dict, verify_password
+from .database import connect, demo_accounts_enabled, initialize, row_dict, verify_password
 from .runloop_service import RunloopConfigurationError, RunloopServiceError, run_runloop_smoke_test
 
 
@@ -1073,7 +1073,7 @@ app.add_middleware(
 
 @app.on_event("startup")
 def startup() -> None:
-    initialize()
+    initialize(demo_accounts=demo_accounts_enabled())
 
 
 @app.get("/api/health")
