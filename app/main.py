@@ -27,6 +27,7 @@ except ImportError:  # Keep the demo usable if the optional provider is unavaila
     OpenAI = None  # type: ignore[assignment,misc]
 
 from .database import connect, initialize, row_dict, verify_password
+from .retrieval import rank_records
 from .runloop_service import RunloopConfigurationError, RunloopServiceError, run_runloop_smoke_test
 
 
@@ -36,18 +37,7 @@ TeamContextStatus = Literal["in_progress", "complete", "blocked", "active", "con
 ConfigurationEntryKind = Literal["tool", "mcp_server", "skill", "markdown", "prompt_template"]
 VALID_CONTEXT_TYPES = {"feature", "decision", "task", "research", "note", "fact", "opinion", "proposal"}
 VALID_CONTEXT_STATUSES = {"in_progress", "complete", "blocked", "active", "confirmed", "superseded"}
-TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
-SYNONYMS = {
-    "login": {"authentication", "auth", "oauth", "google"},
-    "signin": {"authentication", "auth", "oauth"},
-    "authentication": {"auth", "login", "signin", "oauth", "google"},
-    "auth": {"authentication", "login", "signin", "oauth", "google"},
-    "oauth": {"authentication", "auth", "login", "google"},
-    "database": {"postgres", "postgresql", "mongodb", "mongo", "data"},
-    "expense": {"expenses", "api"},
-    "balance": {"calculation", "pending"},
-    "dashboard": {"display", "ui"},
-}
+RECORD_MATCH_LIMIT = 6
 RECENT_HISTORY_LIMIT = 12
 MAX_HISTORY_CHARS = 18_000
 MAX_CONTEXT_CHARS = 18_000
@@ -278,14 +268,6 @@ def identifier(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:12]}"
 
 
-def tokens(value: str) -> set[str]:
-    base = set(TOKEN_RE.findall(value.lower()))
-    expanded = set(base)
-    for token in base:
-        expanded.update(SYNONYMS.get(token, set()))
-    return expanded
-
-
 def record_from_row(row) -> dict:
     record = dict(row)
     record["source_record_ids"] = json.loads(record.pop("source_record_ids_json", "[]"))
@@ -345,34 +327,20 @@ def event_from_row(row) -> dict:
 
 
 def find_matches(db, team_id: str, query: str) -> list[dict]:
-    """Rank shared-context records using token overlap plus small domain synonym expansion."""
-    requested = tokens(query)
-    if not requested:
-        return []
-    candidates = db.execute(
-        """SELECT r.*, u.name AS source_user_name
-           FROM shared_context_records r
-           LEFT JOIN users u ON u.id = r.source_user_id
-           WHERE r.team_id = ?
-             AND (r.status IS NULL OR r.status <> 'superseded')
-           ORDER BY r.created_at DESC""",
-        (team_id,),
-    ).fetchall()
-    scored: list[tuple[int, dict]] = []
-    for row in candidates:
-        record = record_from_row(row)
-        content_terms = tokens(record["content"])
-        title_terms = tokens(record.get("title") or "")
-        score = len(requested & content_terms) + 4 * len(requested & title_terms)
-        if record["type"] == "artifact" and score:
-            score += 2
-            if record.get("artifact_type") in {"handoff", "documentation"}:
-                score += 2
-            if record.get("artifact_type") == "conflict":
-                score += 3 if requested & {"database", "postgres", "postgresql", "mongodb", "mongo", "conflict", "decision"} else 1
-        if score >= 2:
-            scored.append((score, record))
-    return [record for _, record in sorted(scored, key=lambda pair: (pair[0], pair[1]["created_at"]), reverse=True)[:6]]
+    """Rank the team's current shared-context records against a question."""
+    candidates = [
+        record_from_row(row)
+        for row in db.execute(
+            """SELECT r.*, u.name AS source_user_name
+               FROM shared_context_records r
+               LEFT JOIN users u ON u.id = r.source_user_id
+               WHERE r.team_id = ?
+                 AND (r.status IS NULL OR r.status <> 'superseded')
+               ORDER BY r.created_at DESC""",
+            (team_id,),
+        )
+    ]
+    return rank_records(query, candidates, limit=RECORD_MATCH_LIMIT)
 
 
 def search_team_context(team_id: str, query: str, db=None) -> list[dict]:
