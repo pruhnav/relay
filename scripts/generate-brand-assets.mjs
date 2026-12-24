@@ -1,65 +1,131 @@
+// Run with Node and Playwright (Chromium). Set CHROME_PATH to use a local Chromium build.
+// The app itself needs only the exported PNGs and CSS.
 import fs from 'node:fs';
-import path from 'node:path';
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const dir = 'app/static/images';
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+try {
+  const page = await browser.newPage();
+  const { pngs, icons } = await page.evaluate(async ({ artwork, face }) => {
+    const font = new FontFace('Schibsted', 'url(data:font/woff2;base64,' + face + ')', {weight:'100 900'});
+    document.fonts.add(await font.load());
+    const art = new Image();
+    art.src = 'data:image/webp;base64,' + artwork;
+    await art.decode();
+    const canvas = document.createElement('canvas');
+    const c = canvas.getContext('2d');
+    const pngs = {};
+    const size = (w,h) => { canvas.width = w; canvas.height = h; };
+    const save = name => { pngs[name] = canvas.toDataURL().split(',')[1]; };
 
-// Match app/static/styles.css. The website does not load a separate Inter font.
-const sans = 'Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif';
-const dir = path.resolve('app/static/images');
-const icons = "  <path d=\"M950 80H1120\" stroke=\"#b7a3ff\" stroke-opacity=\".4\" stroke-width=\"2\"/>\n  <g fill=\"#211e22\" stroke=\"#302d32\">\n    <rect x=\"920\" y=\"52\" width=\"56\" height=\"56\" rx=\"12\"/>\n    <rect x=\"1008\" y=\"52\" width=\"56\" height=\"56\" rx=\"12\"/>\n    <rect x=\"1096\" y=\"52\" width=\"56\" height=\"56\" rx=\"12\"/>\n  </g>\n  <g fill=\"none\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n    <g transform=\"translate(932 64) scale(1.333)\" stroke=\"#b7a3ff\">\n      <circle cx=\"12\" cy=\"7\" r=\"3\"/>\n      <path d=\"M6.5 21v-3a5.5 5.5 0 0 1 11 0v3M6.5 9a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 1 1 4.5 0ZM22 9a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 1 1 4.5 0ZM1 20v-3a3.25 3.25 0 0 1 3.25-3.25M23 20v-3a3.25 3.25 0 0 0-3.25-3.25\"/>\n    </g>\n    <g transform=\"translate(1020 64) scale(1.333)\" stroke=\"#d9f96e\">\n      <path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h6\"/>\n    </g>\n    <g transform=\"translate(1108 64) scale(1.333)\" stroke=\"#d9f96e\">\n      <path d=\"M12 5c-1-5-7-3-7 1-4 0-5 6-2 8-2 4 1 7 4 6 1 3 5 2 5-1V5ZM12 5c1-5 7-3 7 1 4 0 5 6 2 8 2 4-1 7-4 6-1 3-5 2-5-1M5 6l2 2M3 14h3M7 20v-3M19 6l-2 2M21 14h-3M17 20v-3\"/>\n    </g>\n  </g>\n";
-function background(w, h, radius) {
-  return `<defs>
-    <radialGradient id="upper"><stop stop-color="#584070" stop-opacity=".42"/><stop offset="1" stop-color="#584070" stop-opacity="0"/></radialGradient>
-    <radialGradient id="lower"><stop stop-color="#654181" stop-opacity=".34"/><stop offset="1" stop-color="#654181" stop-opacity="0"/></radialGradient>
-    <radialGradient id="left"><stop stop-color="#463250" stop-opacity=".24"/><stop offset="1" stop-color="#463250" stop-opacity="0"/></radialGradient>
-    <clipPath id="bounds"><rect width="${w}" height="${h}" rx="${radius}"/></clipPath>
-  </defs>
-  <g clip-path="url(#bounds)"><rect width="${w}" height="${h}" fill="#151316"/>
-    <ellipse cx="${w*.79}" cy="${h*.05}" rx="${w*.3}" ry="${h*.9}" fill="url(#upper)"/>
-    <ellipse cx="${w*.99}" cy="${h*1.06}" rx="${w*.32}" ry="${h*.72}" fill="url(#lower)"/>
-    <ellipse cx="${w*.27}" cy="${h*.88}" rx="${w*.23}" ry="${h*.8}" fill="url(#left)"/>
-  </g>`;
+    // Three crests, each carrying the end of the curve into the next line.
+    function mark(x,y,width) {
+      c.save();
+      c.translate(x,y);
+      c.scale(width/40,width/40);
+      c.fillStyle = '#006b67';
+      for (let i = 0; i < 3; i++) {
+        c.beginPath();
+        c.moveTo(1,10);
+        c.bezierCurveTo(14,-8,24,15,39,2);
+        c.lineTo(39,10);
+        c.bezierCurveTo(24,24,14,0,1,18);
+        c.fill();
+        c.translate(0,10.2);
+      }
+      c.restore();
+    }
+    size(256,256);
+    mark(0,0,256);
+    save('relay');
+
+    // Each symbol is drawn on a 24-unit grid. The unusual corner cuts echo the mark.
+    function line(x,y,...segments) {
+      c.beginPath();
+      c.moveTo(x,y);
+      for (const coords of segments) {
+        if (coords.length === 2) c.lineTo(...coords);
+        else c.quadraticCurveTo(...coords);
+      }
+      c.stroke();
+    }
+    function oval(x,y,rx,ry=rx,fill=false) {
+      c.beginPath();
+      c.ellipse(x,y,rx,ry,0,0,2*Math.PI);
+      if (fill) c.fill(); else c.stroke();
+    }
+    function box(x,y,w,h,r=3) {
+      c.beginPath(); c.roundRect(x,y,w,h,r); c.stroke();
+    }
+    const drawings = {
+      back() { line(20,12,[4,12]); line(10,5,[3,12],[10,19]); },
+      forward() { line(4,12,[20,12]); line(14,5,[21,12],[14,19]); },
+      send() { line(12,21,[12,4]); line(5,11,[12,3],[19,11]); },
+      close() { line(5,5,[19,19]); line(5,19,[19,5]); },
+      plus() { line(4,12,[20,12]); line(12,4,[12,20]); },
+      mail() { box(2,5,20,14,[4,4,2,2]); line(3,7,[10,12],[12,13.5,14,12],[21,7]); },
+      lock() { box(4.5,10,15,11,[2,2,4,4]); line(7.5,10,[7.5,7],[7.5,2,12,2],[16.5,2,16.5,7],[16.5,10]); line(12,14.5,[12,16.5]); },
+      eye() { line(2,12,[11,0,22,12],[13,24,2,12]); oval(12,12,3); },
+      hidden() { line(2,11,[12,24,22,11]); line(5,14,[3,17]); line(12,18,[12,21]); line(19,14,[21,17]); },
+      building() { line(2,21,[22,21]); line(4,21,[4,6],[14,2],[14,21]); line(14,9,[20,11],[20,21]); for(let y=9;y<18;y+=4) line(8,y,[10,y-.6]); },
+      moon() { line(13,2,[2,3,3,14],[4,22,13,21],[20,20,22,13],[16,16,12,11],[9,7,13,2]); },
+      sun() { oval(12,12,5); c.translate(12,12); for(let i=0;i<8;i++) { line(0,8,[0,10.5]); c.rotate(Math.PI/4); } },
+      rail() { box(2,4,20,16,[5,3,3,5]); line(9,4,[9,20]); line(5.5,9,[5.5,12]); },
+      compose() { line(11,4,[7,4],[3,4,3,8],[3,17],[3,21,7,21],[16,21],[20,21,20,17],[20,13]); line(9,15,[10,11],[19,2],[22,5],[13,14],[9,15]); },
+      tune() { line(3,7,[8,7]); line(14,7,[21,7]); line(3,17,[11,17]); line(17,17,[21,17]); oval(11,7,3); oval(14,17,3); },
+      logout() { line(12,3,[6,3],[3,3,3,6],[3,18],[3,21,6,21],[12,21]); line(10,12,[22,12]); line(17,7,[22,12],[17,17]); },
+      memory() { line(2,7,[12,2],[22,7],[12,12],[2,7]); line(2,12,[12,17],[22,12]); line(2,17,[12,22],[22,17]); },
+      key() { oval(8.5,8.5,6); line(13,13,[21,21]); line(16,16,[19,13]); line(19,19,[21.5,16.5]); oval(7,7,1,1,true); },
+      dashboard() { box(3,3,7,18); box(14,3,7,7); box(14,14,7,7); },
+      database() { oval(12,6,8,3.5); line(4,6,[4,18],[12,25,20,18],[20,6]); line(4,12,[12,19,20,12]); },
+      refresh() { line(20,9,[17,1,9,4],[2,6,4,15],[7,23,16,20],[19,19,21,15]); line(14,9,[21,9],[21,2]); },
+      search() { oval(10.5,10.5,7.5); line(16,16,[21,21]); },
+      chat() { line(4,20,[4,16],[1,12,3,8],[5,4,12,4],[21,4,21,11],[21,19,10,18],[4,20]); line(8,11,[15,11]); },
+      paper() { line(5,3,[14,3],[20,9],[20,21],[5,21],[5,3]); line(14,3,[14,9],[20,9]); line(9,15,[15,15]); },
+      conflict() { line(12,3,[22,20],[2,20],[12,3]); line(12,9,[12,13]); oval(12,16,1,1,true); },
+    };
+    const icons = Object.keys(drawings);
+    size(96,96*icons.length);
+    icons.forEach((key,i) => {
+      c.save();
+      c.scale(4,4); c.translate(0,i*24);
+      c.lineCap = c.lineJoin = 'round';
+      c.lineWidth = 1.8;
+      drawings[key]();
+      c.restore();
+    });
+    save('symbols');
+    function label(text,x,y,weight,px,color = '#072f32') {
+      c.font = weight + ' ' + px + 'px Schibsted';
+      c.letterSpacing = -px*.04+'px';
+      c.fillStyle = color;
+      c.fillText(text,x,y);
+    }
+    for (const [kind,w,h] of [['readme-banner',1200,160],['demo-banner',1200,200],['social-preview',1280,640]]) {
+      size(w,h);
+      const social = h === 640;
+      const demo = h === 200;
+      const y = social ? 146 : h/2;
+      c.drawImage(art,0,art.height*.23,art.width,art.height*.54,w*.21,0,w*.79,h);
+      const fade = c.createLinearGradient(w*.43,0,w*.86,0);
+      fade.addColorStop(0,'#fafbf8'); fade.addColorStop(1,'#fafbf800');
+      c.fillStyle = fade; c.fillRect(0,0,w,h);
+      mark(48,y-31,62);
+      label('Relay',124,y+19,730,56);
+      if (social) {
+        label('Private conversations.',48,325,600,64);
+        label('Shared knowledge.',48,401,600,64);
+      } else {
+        label(demo ? 'Watch the Relay demo  →' : 'Shared memory. Standardized tools.',338,y+9,550,28);
+      }
+      save('relay-'+kind);
+    }
+    return { pngs, icons };
+  }, { artwork: fs.readFileSync(dir+'/current.webp','base64'), face: fs.readFileSync('app/static/fonts/schibsted-grotesk-latin-wght-normal.woff2','base64') });
+  for (const [name,data] of Object.entries(pngs)) fs.writeFileSync(dir+'/'+name+'.png',Buffer.from(data,'base64'));
+  fs.writeFileSync('app/static/symbols.css', '/* Generated by scripts/generate-brand-assets.mjs */\n' +
+    icons.map((name,i) => '[data-icon="'+name+'"] { mask-position: 0 '+Number((100*i/(icons.length-1)).toFixed(5))+'%; }\n').join(''));
+} finally {
+  await browser.close();
 }
-function logo(x,y,scale) {
-  return `<g transform="translate(${x} ${y}) scale(${scale})">
-    <rect width="25" height="25" rx="8" fill="#d9f96e"/>
-    <text x="12.5" y="18.5" text-anchor="middle" font-family="Georgia,serif" font-size="20" font-weight="800" fill="#273000">r</text>
-    <text x="34" y="19.5" font-family="${sans}" font-size="20" font-weight="750" letter-spacing="-.7" fill="#f7f5f2">relay</text>
-  </g>`;
-}
-const banner = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="160" viewBox="0 0 1200 160" role="img" aria-labelledby="title desc">
-  <title id="title">Relay</title><desc id="desc">Shared memory. Standardized tools. Connected team, document and brain icons.</desc>
-  ${background(1200,160,16)}
-  ${logo(48,48,2.56)}
-  <path d="M300 58V102" stroke="#39313e"/>
-  <text x="332" y="88" font-family="${sans}" font-size="24" fill="#a9a4ab">Shared memory. Standardized tools.</text>
-${icons}</svg>\n`;
-const social = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
-  <title id="title">Relay — your team's shared AI workspace</title><desc id="desc">Shared memory. Standardized tools.</desc>
-  ${background(1280,640,0)}
-  ${logo(80,100,4.8)}
-  <g transform="translate(-418 36) scale(1.4)">${icons}</g>
-  <g font-family="${sans}">
-    <text x="80" y="346" font-size="48" fill="#f7f5f2">Shared memory.</text>
-    <text x="80" y="406" font-size="48" fill="#f7f5f2">Standardized tools.</text>
-    <path d="M80 486H1200" stroke="#39313e"/>
-    <text x="80" y="547" font-size="23" fill="#a9a4ab">Your team's shared AI workspace</text>
-  </g>
-</svg>\n`;
-const demo = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="200" viewBox="0 0 1200 200">
-  ${background(1200,200,16)}
-  ${logo(48,68,2.56)}
-  <path d="M300 58V142" stroke="#39313e"/>
-  <g font-family="${sans}">
-    <text x="336" y="91" font-size="30" font-weight="750" fill="#f7f5f2">See Relay in action</text>
-    <text x="336" y="126" font-size="20" fill="#a9a4ab">Private chats. Shared knowledge. One team.</text>
-    <rect x="910" y="70" width="242" height="60" rx="14" fill="#d9f96e"/>
-    <path d="M934 88L934 112L953 100Z" fill="#273000"/>
-    <text x="969" y="108" font-size="22" font-weight="700" fill="#273000">Watch demo</text>
-  </g>
-</svg>`;
-// Export these pages with Chromium's --default-background-color=00000000
-// and --force-device-scale-factor=1 so rounded corners remain transparent.
-// Use --window-size=1200,160 for banner, 1200,200 for demo, 1280,640 for social.
-fs.mkdirSync('tmp/brand-preview',{recursive:true});
-fs.writeFileSync('tmp/brand-preview/social.html',`<!doctype html><style>html,body{margin:0;width:1280px;height:640px;overflow:hidden}svg{display:block}</style>${social}`);
-fs.writeFileSync('tmp/brand-preview/banner.html',`<!doctype html><style>html,body{margin:0;width:1200px;height:160px;overflow:hidden}svg{display:block}</style>${banner}`);
-fs.writeFileSync('tmp/brand-preview/demo.html',`<!doctype html><style>html,body{margin:0;width:1200px;height:200px;overflow:hidden}svg{display:block}</style>${demo}`);

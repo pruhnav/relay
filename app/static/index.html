@@ -2,180 +2,75 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#151316" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#fafbf8" />
     <title>Relay — Team memory</title>
+    <script>
+      // Set the theme before first paint: the saved choice, or the device setting.
+      (() => {
+        let theme;
+        try { theme = localStorage.getItem('relay-theme'); } catch {}
+        document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      })();
+    </script>
+    <link rel="icon" href="/images/relay.png" />
+    <link rel="preload" href="/fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
-    <style>
-      /* Keep the chat rail and configuration editors usable at any viewport height. */
-      .conversation-nav {
-        display: flex !important;
-        flex: 1 1 0 !important;
-        min-height: 0 !important;
-        flex-direction: column !important;
-        align-items: stretch !important;
-        align-content: flex-start !important;
-        gap: 4px !important;
-        overflow-y: auto !important;
-        overflow-x: hidden !important;
-        padding: 0 2px 8px 0 !important;
-        scrollbar-gutter: stable;
-      }
-      .conversation { flex: 0 0 auto !important; min-height: 38px; padding: 9px 11px; line-height: 1.35; }
-      .conversation-nav .loading { margin: 6px 8px; }
-
-      .admin-dialog, .entry-dialog {
-        width: min(760px, calc(100% - 32px)) !important;
-        max-height: calc(100dvh - 32px) !important;
-        padding: 0 !important;
-        overflow: hidden !important;
-      }
-      .entry-dialog { width: min(620px, calc(100% - 32px)) !important; }
-      .admin-dialog form, .entry-dialog form {
-        display: flex !important;
-        max-height: calc(100dvh - 32px) !important;
-        flex-direction: column !important;
-        overflow-y: auto !important;
-        overscroll-behavior: contain;
-        padding: 28px !important;
-      }
-      .admin-dialog .dialog-heading, .entry-dialog .dialog-heading, .admin-dialog .dialog-intro, .entry-dialog .dialog-intro { flex: 0 0 auto; }
-      .admin-dialog .dialog-intro, .entry-dialog .dialog-intro { margin: 12px 0 20px !important; }
-      .admin-dialog label, .entry-dialog label:not(.toggle-label) {
-        display: grid !important;
-        gap: 7px;
-        margin: 16px 0 0 !important;
-        color: #d8d4d8;
-        font-size: 12px;
-        font-weight: 650;
-        line-height: 1.35;
-      }
-      .admin-dialog input, .admin-dialog textarea, .admin-dialog select,
-      .entry-dialog input, .entry-dialog textarea, .entry-dialog select {
-        display: block;
-        width: 100% !important;
-        min-width: 0;
-        border: 1px solid #48434b;
-        border-radius: 7px;
-        background: #1b191c;
-        color: var(--ink);
-        font: inherit;
-        font-weight: 400;
-        line-height: 1.45;
-        margin: 0 !important;
-        padding: 9px 10px;
-        outline-color: #b6d75b;
-      }
-      .admin-dialog textarea, .entry-dialog textarea { resize: vertical; }
-      .admin-dialog #system-prompt { min-height: 150px; }
-      .admin-inline-actions { margin-top: 14px; min-height: 40px; }
-      .admin-inline-actions p { min-width: 0; margin: 0 auto 0 0; line-height: 1.4; }
-      .admin-section { flex: 0 0 auto; }
-      .section-heading { gap: 18px; align-items: flex-start; }
-      .admin-library .section-heading { align-items: center; }
-      .admin-library .secondary-button { flex: 0 0 auto; white-space: nowrap; }
-      .admin-tabs { flex: 0 0 auto; margin: 0; padding: 16px 0 12px; }
-      .config-entry-list { padding-bottom: 2px; }
-      .config-entry { align-items: flex-start; }
-      .config-entry > div:first-child { min-width: 0; }
-      .config-entry-actions { flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
-
-      .resource-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-      .entry-dialog .resource-form-grid label { margin: 0 !important; }
-      .resource-form-wide { grid-column: 1 / -1; }
-      .entry-dialog .toggle-label { margin: 18px 0 0 !important; }
-      .entry-dialog .dialog-actions { flex: 0 0 auto; margin-top: 22px; }
-
-      @media (max-width: 700px) {
-        .admin-dialog, .entry-dialog { width: calc(100% - 16px) !important; max-height: calc(100dvh - 16px) !important; }
-        .admin-dialog form, .entry-dialog form { max-height: calc(100dvh - 16px) !important; padding: 22px 18px !important; }
-        .section-heading, .admin-library .section-heading { align-items: flex-start !important; flex-direction: column; gap: 10px; }
-        .resource-form-grid { grid-template-columns: 1fr; gap: 14px; }
-        .resource-form-wide { grid-column: auto; }
-        .admin-inline-actions, .entry-dialog .dialog-actions { align-items: stretch; flex-direction: column; }
-        .admin-inline-actions p { margin: 0; }
-        .admin-inline-actions .submit-share, .entry-dialog .submit-share { width: 100%; }
-        .entry-dialog .dialog-actions .cancel-button { order: 2; }
-        .config-entry-actions { justify-content: flex-start; }
-      }
-    </style>
-    <style>.app-notice{position:fixed;z-index:20;top:16px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid #6e5159;border-radius:9px;background:#38252a;color:#ffe0e3;font-size:12px;box-shadow:0 12px 30px #0008}.app-notice button{border:0;border-radius:6px;padding:5px 8px;background:#f3b5c6;color:#34151d;font:inherit;font-weight:700;cursor:pointer}.pending .message-body{display:flex;gap:8px;align-items:center;color:#bdb8bd}.dots{display:inline-flex;gap:4px}.dots i{width:5px;height:5px;background:#d9f96e;border-radius:50%;animation:pulse 1s infinite alternate}.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}@keyframes pulse{from{opacity:.2;transform:translateY(1px)}to{opacity:1;transform:translateY(-2px)}}button[aria-busy="true"]{cursor:wait;opacity:.65}</style>
-    <style>.admin-nav{border:1px solid #4d5d37;background:#262f1d;color:#d9f96e;border-radius:8px;padding:9px 10px;margin:0 0 12px;font:inherit;font-size:11px;font-weight:700;cursor:pointer;text-align:left}.admin-dialog{max-width:760px}.admin-dialog form{padding:22px}.admin-section{border-top:1px solid #302d32;padding-top:18px;margin-top:18px}.section-heading{display:flex;justify-content:space-between}.section-heading h3{margin:0;font-size:14px}.team-wide-chip,.config-kind{background:#35402a;color:#d9f96e;border-radius:12px;padding:4px 7px;font-size:10px;font-weight:700}.admin-inline-actions{display:flex;align-items:center;gap:12px}.admin-inline-actions p{margin-right:auto;color:#a9a4ab;font-size:11px}.secondary-button,.danger-button{border:1px solid #4a454e;background:transparent;color:#f7f5f2;border-radius:7px;padding:7px 9px;font:inherit;font-size:11px;cursor:pointer}.admin-tabs{display:flex;gap:6px;overflow:auto;padding:14px 0}.config-entry-list{display:grid;gap:8px}.config-entry{border:1px solid #403b43;border-radius:9px;padding:12px;display:flex;justify-content:space-between;gap:12px}.config-entry.disabled{opacity:.55}.config-entry h4{margin:7px 0 3px;font-size:13px}.config-entry p{margin:0;color:#a9a4ab;font-size:11px;line-height:1.45}.config-entry-actions{display:flex;align-items:flex-start;gap:4px}.config-entry-actions .text-button{margin:0;padding:3px}.danger-button{color:#ffb5bd;border:0;padding:3px}.entry-dialog{max-width:620px}.toggle-label{display:flex!important;gap:9px;align-items:flex-start}.toggle-label input{width:auto!important;margin:3px 0!important}.toggle-label small{display:block;color:#a9a4ab;font-weight:400;margin-top:3px}@media(max-width:700px){.admin-dialog,.entry-dialog{width:calc(100% - 16px)}.config-entry{display:block}.config-entry-actions{margin-top:10px}}.app-shell,.chat-panel,.hub-panel{min-height:0}.conversation-nav{min-height:0;flex:1}.messages{min-height:0;overscroll-behavior:contain}.message-list{display:flex;flex-direction:column;gap:22px;min-height:100%}.history-control{align-self:center;flex:none}.history-control button{border:1px solid #4a454e;border-radius:7px;padding:7px 10px;background:#242126;color:#f7f5f2;font:inherit;font-size:11px;cursor:pointer}.history-control span{color:#a9a4ab;font-size:11px;margin-right:8px}.identity-error-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 24% 24%,#29233a 0,#151316 44%)}.identity-error-card{width:min(480px,100%);padding:30px;border:1px solid #302d32;border-radius:14px;background:#211e22;box-shadow:0 25px 80px #0008}.identity-error-card h1{font-size:28px;letter-spacing:-.8px;margin:0}.identity-error-card>p:not(.eyebrow){color:#a9a4ab;line-height:1.55;margin:13px 0 22px}.identity-error-actions{display:flex;align-items:center;gap:10px}.identity-error-actions .login-button{margin:0;width:auto}.identity-error-actions .cancel-button{margin-left:auto}@media(max-width:700px){.app-shell{height:100dvh;min-height:0;display:block}.chat-panel{height:100%;min-height:0}}</style>
-    <style>
-      .rail { min-height: 0; }
-      .conversation-nav { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; align-content: initial; gap: 4px; overflow-x: hidden; overflow-y: auto; padding: 0 2px; scrollbar-gutter: stable; }
-      .conversation { flex: 0 0 auto; min-height: 38px; line-height: 18px; }
-      .rail-foot { flex: 0 0 auto; }
-      #member-list { margin-top: 12px; }
-      .account-actions { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; }
-      .admin-dialog, .entry-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid #49434e; border-radius: 14px; background: #242126; color: #f7f5f2; box-shadow: 0 25px 80px #000b; }
-      .entry-dialog { width: min(620px, calc(100vw - 32px)); }
-      .admin-dialog::backdrop, .entry-dialog::backdrop { background: #08070ab8; backdrop-filter: blur(2px); }
-      .admin-dialog form, .entry-dialog form { display: block; max-height: calc(100dvh - 32px); overflow-y: auto; padding: 28px; }
-      .admin-dialog label, .entry-dialog label { display: grid; gap: 7px; margin: 16px 0; color: #d8d4d8; font-size: 12px; font-weight: 650; }
-      .admin-dialog input, .admin-dialog textarea, .admin-dialog select, .entry-dialog input, .entry-dialog textarea, .entry-dialog select { display: block; width: 100%; min-width: 0; margin: 0; padding: 10px; border: 1px solid #48434b; border-radius: 8px; background: #1b191c; color: #f7f5f2; font: inherit; line-height: 1.45; outline-color: #b6d75b; }
-      .admin-dialog textarea, .entry-dialog textarea { resize: vertical; min-height: 96px; }
-      .admin-dialog .toggle-label, .entry-dialog .toggle-label { display: flex; align-items: flex-start; gap: 10px; }
-      .admin-dialog .toggle-label input, .entry-dialog .toggle-label input { width: auto; margin-top: 3px; }
-      .admin-dialog .dialog-actions, .entry-dialog .dialog-actions { position: sticky; bottom: -28px; margin: 22px -28px -28px; padding: 16px 28px; background: #242126; border-top: 1px solid #302d32; }
-      @media (max-width: 700px) { .admin-dialog, .entry-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); } .admin-dialog form, .entry-dialog form { max-height: calc(100dvh - 16px); padding: 20px; } .admin-dialog .dialog-actions, .entry-dialog .dialog-actions { bottom: -20px; margin: 22px -20px -20px; padding: 14px 20px; } }
-      /* Typed, executable team capability controls. */
-      .entry-fields { display: grid; gap: 12px; margin-top: 16px; }
-      .entry-fields[hidden] { display: none; }
-      .entry-fields label { margin: 0; }
-      .entry-fields .field-row { margin: 0; }
-      .document-edit { display: none; }
-      .entry-dialog.is-editing-document .document-upload { display: none; }
-      .entry-dialog.is-editing-document .document-edit { display: grid; }
-      .field-help { margin: -2px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
-      .config-entry .entry-summary { min-width: 0; }
-      .config-entry .entry-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; color: var(--muted); font-size: 10px; }
-      .config-entry .audit-status { border: 1px solid #4a454e; border-radius: 999px; padding: 2px 6px; }
-      .config-entry .audit-status.valid, .execution-state.succeeded { color: var(--accent); border-color: #536334; }
-      .config-entry .audit-status.invalid, .execution-state.failed, .execution-state.rejected { color: #ffb5bd; border-color: #71444c; }
-      .message-list { min-height: 0 !important; width: 100%; }
-      .message > div { min-width: 0; }
-      .message-body { display: block; max-width: 100%; overflow: visible; overflow-wrap: anywhere; word-break: break-word; }
-      .execution-list { position: relative; clear: both; display: grid; flex: 0 0 auto; gap: 5px; max-width: 740px; margin: -12px 0 12px 39px; width: calc(100% - 39px); isolation: isolate; }
-      #execution-list:empty { display: none; }
-      .execution-card { position: relative; z-index: 0; border: 1px solid #3d3940; border-left: 2px solid #7666a6; border-radius: 7px; background: #1b191cb8; padding: 7px 10px; font-size: 10px; }
-      .execution-card header { display: flex; align-items: center; gap: 6px; color: #bdb7c1; font-weight: 600; line-height: 1.35; }
-      .execution-card header strong { color: #d9d4da; font-weight: 650; }
-      .execution-card details { margin-top: 3px; }
-      .execution-card summary { color: #8e8791; cursor: pointer; font-size: 10px; list-style-position: outside; }
-      .execution-card summary:hover { color: #c4bec5; }
-      .execution-card p { color: var(--muted); margin: 6px 0 0; line-height: 1.45; white-space: pre-wrap; }
-      .execution-card .dialog-actions { margin-top: 9px; }
-      .execution-card button { font-size: 11px; }
-      .execution-state { margin-left: auto; border: 1px solid #4a454e; border-radius: 999px; padding: 1px 5px; color: var(--muted); text-transform: capitalize; }
-      @media (max-width: 700px) { .execution-list { margin-left: 0; width: 100%; } }
-    </style>
+    <script src="/app.js" defer></script>
   </head>
   <body>
-    <main class="auth-screen" id="auth-screen" aria-labelledby="login-title">
-      <section class="auth-intro">
-        <div class="brand"><span class="brand-mark">r</span><span>relay</span></div>
-        <div class="auth-copy"><p class="eyebrow">SHARED TEAM MEMORY</p><h1>Team intelligence, without repeated work.</h1><p>Relay checks the work your team has already shared before a new research task begins.</p></div>
-        <p class="auth-footnote">Private conversations. Deliberate team handoffs.</p>
+    <!-- Static circular version of @samasante/liquid-glass GlassMaterial.
+         The map bends the backdrop only. Icons remain unfiltered PNG masks. -->
+    <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+      <defs>
+        <filter id="relay-lens" primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">
+          <feImage href="/images/lens.png" width="1" height="1" preserveAspectRatio="none" result="map"/>
+          <feDisplacementMap in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" scale=".21" result="lens"/>
+          <feColorMatrix in="map" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 1 0 -.502" result="sheen"/>
+          <feComposite in="sheen" in2="lens" operator="arithmetic" k2=".78" k3="1"/>
+        </filter>
+      </defs>
+    </svg>
+    <main class="auth-screen" id="auth-screen" aria-labelledby="login-title" hidden>
+      <section class="auth-intro" aria-label="About Relay" data-slide="0">
+        <div class="brand"><i class="mark"></i>Relay</div>
+        <div class="story" aria-live="polite">
+          <h2>Private conversations.<br>Shared knowledge.</h2>
+          <h2 hidden>Pick up where<br>your team left off.</h2>
+          <h2 hidden>One set of tools<br>for your whole team.</h2>
+        </div>
+        <div class="story-controls">
+          <div class="steps" aria-hidden="true"><span></span><span></span><span></span></div>
+          <button class="glass" id="previous-slide" aria-label="Previous slide"><i data-icon="back"></i></button>
+          <button class="glass" id="next-slide" aria-label="Next slide"><i data-icon="forward"></i></button>
+        </div>
       </section>
-      <section class="login-card" aria-label="Company sign in">
-        <p class="eyebrow">TEAM ACCESS</p><h2 id="login-title">Sign in to Relay</h2>
-        <p class="login-subtitle">Use your team account to continue.</p>
-        <form id="login-form">
-          <label for="login-email">Company email</label>
-          <input id="login-email" name="email" type="email" autocomplete="username" required placeholder="you@example.com" />
-          <label for="login-password">Password</label>
-          <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Enter your password" />
-          <p class="login-error" id="login-error" role="alert" aria-live="polite"></p>
-          <button class="login-button" id="login-submit" type="submit">Sign in</button>
-        </form>
-        <p class="login-help">Need an account? Ask your Relay administrator.</p>
+      <section class="login-panel" aria-label="Company sign in">
+        <button class="icon-button theme" aria-label="Switch theme"><i data-icon="moon"></i></button>
+        <div class="login-card">
+          <h1 id="login-title">Sign in to Relay</h1>
+          <p class="login-subtitle">Use your work email to access your workspace.</p>
+          <form id="login-form">
+            <label for="login-email">Work email</label>
+            <div class="login-field"><i data-icon="mail"></i>
+              <input id="login-email" name="email" type="email" autocomplete="username" required placeholder="you@example.com" />
+            </div>
+            <label for="login-password">Password</label>
+            <div class="login-field"><i data-icon="lock"></i>
+              <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Enter your password" />
+              <button class="icon-button" type="button" id="show-password" aria-label="Show password"><i data-icon="eye"></i></button>
+            </div>
+            <p class="login-error" id="login-error" role="alert"></p>
+            <button class="login-button" id="login-submit" type="submit"><span>Sign in</span><i data-icon="forward"></i></button>
+          </form>
+          <p class="login-help">Need an account? Ask your Relay administrator.</p>
+        </div>
       </section>
     </main>
 
     <section class="identity-error-screen" id="identity-error-screen" hidden aria-labelledby="identity-error-title">
       <div class="identity-error-card">
-        <p class="eyebrow">ACCOUNT VERIFICATION</p>
+        <i class="mark"></i>
         <h1 id="identity-error-title">We couldn’t verify your access</h1>
         <p id="identity-error-message" role="alert"></p>
         <div class="identity-error-actions"><button class="login-button" id="retry-identity" type="button">Retry verification</button><button class="cancel-button" id="return-login" type="button">Sign in again</button></div>
@@ -183,97 +78,133 @@
     </section>
 
     <div class="app-shell" id="app-shell" hidden>
-      <aside class="rail" aria-label="Conversations">
-        <div class="brand"><span class="brand-mark">r</span><span>relay</span></div>
-        <button class="new-chat" id="new-chat" type="button"><span>+</span> New conversation</button>
+      <div class="scrim" id="scrim"></div>
+      <aside class="rail" id="rail" aria-label="Conversations">
+        <header>
+          <div class="brand"><i class="mark"></i>Relay</div>
+          <button class="icon-button" id="hide-rail" aria-controls="rail" aria-label="Collapse sidebar" title="Collapse sidebar"><i data-icon="rail"></i></button>
+          <button class="rail-action" id="expand-rail" aria-controls="rail" aria-label="Expand sidebar"><i class="mark"></i><i data-icon="rail"></i></button>
+        </header>
+        <button class="new-chat rail-action" id="new-chat" aria-label="New chat" type="button"><i data-icon="compose"></i><span>New chat</span></button>
+        <div class="history-heading">
+          <h2>Conversations</h2>
+          <button class="icon-button rail-action" id="search-chats" aria-label="Search chats" aria-haspopup="dialog"><i data-icon="search"></i></button>
+        </div>
         <nav class="conversation-nav" id="conversation-list" aria-label="Private conversations"></nav>
-        <button class="admin-nav" id="open-admin" type="button" hidden><span>⚙</span> Agent configuration</button>
-        <div class="rail-foot">
-          <div class="presence"><span class="presence-dot"></span><span>Team memory connected</span></div>
-          <div class="person-button" aria-label="Signed in user">
-            <span class="avatar" id="active-user-avatar">A</span>
-            <span class="person-copy"><strong id="active-user-name">Loading…</strong><small id="active-team-name"></small></span>
-            <span class="account-actions"><button class="logout-button" id="open-password" type="button">Password</button><button class="logout-button" id="logout-button" type="button">Log out</button></span>
+        <button class="admin-nav rail-action" id="open-admin" aria-label="Agent configuration" type="button" hidden><i data-icon="tune"></i><span>Agent configuration</span></button>
+        <div class="person-button">
+          <span class="avatar" id="active-user-avatar"></span>
+          <button id="account-toggle" class="rail-action" popovertarget="account-info" aria-label="Account"></button>
+          <div id="account-info">
+            <span class="person-copy"><strong id="active-user-name"></strong><small id="active-team-name"></small></span>
+            <button class="icon-button" id="open-password" type="button" aria-label="Change password" title="Change password"><i data-icon="key"></i><span>Change password</span></button>
+            <button class="icon-button" id="logout-button" type="button" aria-label="Sign out" title="Sign out"><i data-icon="logout"></i><span>Sign out</span></button>
           </div>
         </div>
       </aside>
 
-      <main class="chat-panel">
-        <div class="app-notice" id="app-notice" role="status" aria-live="polite" hidden></div>
+      <main class="chat-panel" id="chat">
         <header class="chat-header">
-          <div><p class="eyebrow">PRIVATE WORKSPACE</p><h1 id="conversation-title">Research chat</h1></div>
-          <div class="header-actions"><span class="private-chip">◌ Private</span><button class="icon-button" id="refresh-button" type="button" title="Refresh team activity">↻</button></div>
+          <button class="icon-button" id="show-rail" aria-controls="rail" aria-label="Show sidebar" title="Show sidebar"><i data-icon="rail"></i></button>
+          <h1 id="conversation-title">New chat</h1>
+          <button class="icon-button theme" aria-label="Switch theme"><i data-icon="moon"></i></button>
+          <button id="toggle-memory" aria-controls="memory" aria-label="Team memory" title="Team memory"><i data-icon="memory"></i><span>Team memory</span></button>
         </header>
-
+        <div class="app-notice" id="app-notice" role="status" hidden></div>
         <section class="catchup" id="catchup-banner" hidden aria-live="polite">
-          <div class="catchup-icon">✦</div>
-          <div><strong id="catchup-title">Your team made progress</strong><p id="catchup-text"></p></div>
-          <button class="text-button" id="catchup-dismiss" type="button">Dismiss</button>
+          <i data-icon="memory"></i>
+          <div><strong id="catchup-title"></strong><p id="catchup-text"></p></div>
+          <button class="icon-button" id="catchup-dismiss" aria-label="Dismiss updates"><i data-icon="close"></i></button>
         </section>
-
-        <section class="messages" id="messages" aria-live="polite">
-          <div class="history-control" id="history-control" hidden aria-live="polite"></div>
-          <div class="message-list" id="message-list"></div>
-          <section class="execution-list" id="execution-list" aria-live="polite" aria-label="Capability activity"></section>
-        </section>
-
-        <section class="composer-wrap">
-          <div class="share-nudge" id="share-nudge" hidden>
-            <span>Finished a useful piece of work?</span><button class="text-button" id="nudge-share" type="button">Share it with the team</button>
-          </div>
-          <form class="composer" id="message-form">
-            <textarea id="message-input" rows="1" placeholder="Message Relay…" aria-label="Message Relay"></textarea>
-            <button class="send-button" type="submit" aria-label="Send message">↑</button>
-          </form>
-          <p class="composer-note">Private by default. Share completed work deliberately with your team.</p>
-        </section>
+        <div class="chat-content">
+          <section class="messages" id="messages" aria-live="polite">
+            <div class="history-control" id="history-control" hidden></div>
+            <div class="message-list" id="message-list"></div>
+            <section class="execution-list" id="execution-list" aria-live="polite" aria-label="Capability activity"></section>
+          </section>
+          <section class="composer-wrap">
+            <form class="composer" id="message-form">
+              <textarea id="message-input" rows="1" placeholder="Ask Relay anything…" aria-label="Message Relay"></textarea>
+              <div class="composer-tools">
+                <span><i data-icon="lock"></i>Private chat</span>
+                <button class="send-button" type="submit" aria-label="Send message"><i data-icon="send"></i></button>
+              </div>
+            </form>
+            <div class="prompt-row">
+              <button data-prompt="What has the team completed on authentication?"><i data-icon="key"></i>What’s done on authentication?</button>
+              <button data-prompt="Is anyone already working on the dashboard?"><i data-icon="dashboard"></i>Who’s working on the dashboard?</button>
+              <button data-prompt="What is the current database decision?"><i data-icon="database"></i>Which database did we choose?</button>
+            </div>
+          </section>
+        </div>
       </main>
 
-      <aside class="hub-panel" aria-label="Shared team memory">
+      <aside class="hub-panel" id="memory" aria-label="Shared team memory">
         <header class="hub-header">
-          <div><p class="eyebrow">CENTRALIZED HUB</p><h2>Team memory</h2></div>
-          <button class="share-button" id="open-share" type="button">+ Share work</button>
+          <h2>Team memory</h2>
+          <button class="icon-button" id="refresh-button" title="Refresh team activity" aria-label="Refresh team activity"><i data-icon="refresh"></i></button>
+          <button class="icon-button" id="close-memory" aria-label="Close team memory"><i data-icon="close"></i></button>
         </header>
-        <div class="hub-search"><span>⌕</span><input id="context-search" type="search" placeholder="Find past work" aria-label="Search team memory" /></div>
+        <div class="hub-search"><i data-icon="search"></i><input id="context-search" type="search" placeholder="Search team memory" aria-label="Search team memory" /></div>
         <div class="hub-filters" id="hub-filters">
-          <button class="filter active" data-filter="all" type="button">All</button>
-          <button class="filter" data-filter="chat" type="button">Chat</button>
-          <button class="filter" data-filter="artifact" type="button">Artifacts</button>
-          <button class="filter" data-filter="conflict" type="button">Conflicts</button>
+          <button class="filter active" data-filter="all" aria-pressed="true">All</button>
+          <button class="filter" data-filter="chat">Chat</button>
+          <button class="filter" data-filter="artifact">Artifacts</button>
+          <button class="filter" data-filter="conflict">Conflicts</button>
         </div>
         <div class="memory-list" id="memory-list"></div>
-        <footer class="hub-footer"><span class="pulse"></span><span id="poll-status">Checking for team updates…</span></footer>
+        <footer class="hub-footer"><span id="poll-status" role="status">Checking for updates…</span><button class="share-button" id="open-share"><i data-icon="plus"></i>Share work</button></footer>
       </aside>
     </div>
 
-    <dialog class="share-dialog" id="share-dialog">
-      <form id="share-form" method="dialog">
-        <div class="dialog-heading"><div><p class="eyebrow">TEAM MEMORY</p><h2>Share with the team</h2></div><button class="close-button" id="close-share" type="button" aria-label="Close">×</button></div>
-        <p class="dialog-intro">This creates a durable shared-context record for the team. Your private chat stays private.</p>
-        <label>Record type<select id="share-type" name="type"><option value="chat">Chat excerpt</option><option value="artifact">Artifact</option></select></label>
-        <label>Content<textarea id="share-content" name="content" required rows="6" placeholder="Paste the message or artifact content verbatim."></textarea></label>
-        <label>Artifact type <span class="optional">for artifacts only</span><select id="share-artifact-type" name="artifact_type"><option value="">None</option><option value="documentation">Documentation</option><option value="handoff">Handoff</option><option value="conflict">Conflict</option></select></label>
-        <div class="dialog-actions"><p id="share-error" role="alert"></p><button class="cancel-button" id="cancel-share" type="button">Cancel</button><button class="submit-share" type="submit">Publish to team hub</button></div>
+    <dialog id="chat-search-dialog" aria-labelledby="chat-search-title">
+      <div class="dialog-body">
+        <div class="dialog-heading">
+          <h2 id="chat-search-title">Search chats</h2>
+          <button class="close-button" id="close-chat-search" aria-label="Close"><i data-icon="close"></i></button>
+        </div>
+        <input type="search" id="chat-search" aria-label="Search chat titles" placeholder="Search chat titles…" autocomplete="off" autofocus />
+        <div id="chat-results" aria-label="Matching conversations"></div>
+      </div>
+    </dialog>
+    <dialog id="record-dialog" aria-labelledby="record-title">
+      <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="record-title"></h2><button class="close-button" id="close-record" aria-label="Close"><i data-icon="close"></i></button></div>
+        <p class="dialog-intro" id="record-meta"></p>
+        <p id="record-body"></p>
+        <button class="text-button" id="record-link" hidden>View replacement</button>
+      </div>
+    </dialog>
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <form id="share-form">
+        <div class="dialog-heading"><h2 id="share-title">Share with your team</h2><button class="close-button" id="close-share" type="button" aria-label="Close"><i data-icon="close"></i></button></div>
+        <p class="dialog-intro">Only the text you publish goes into team memory. The rest of your chat stays private.</p>
+        <div class="field-row">
+          <label>Record type<select id="share-type" name="type"><option value="chat">Chat excerpt</option><option value="artifact">Artifact</option></select></label>
+          <label hidden>Artifact type<select id="share-artifact-type" name="artifact_type"><option value="">None</option><option value="documentation">Documentation</option><option value="handoff">Handoff</option><option value="conflict">Conflict</option></select></label>
+        </div>
+        <label>Content<textarea id="share-content" name="content" required rows="6" placeholder="Paste an excerpt or write a handoff…"></textarea></label>
+        <div class="dialog-actions"><p id="share-error" role="alert"></p><button class="cancel-button" id="cancel-share" type="button">Cancel</button><button class="submit-share" type="submit">Publish to team</button></div>
       </form>
     </dialog>
     <dialog class="admin-dialog" id="admin-dialog" aria-labelledby="admin-title">
       <form id="admin-form" method="dialog">
         <div class="dialog-heading">
-          <div><p class="eyebrow">ADMINISTRATION</p><h2 id="admin-title">Configure Relay</h2></div>
-          <button class="close-button" id="close-admin" type="button" aria-label="Close configuration">×</button>
+          <div><h2 id="admin-title">Agent configuration</h2></div>
+          <button class="close-button" id="close-admin" type="button" aria-label="Close configuration"><i data-icon="close"></i></button>
         </div>
-        <p class="dialog-intro">These team-wide instructions and resources are loaded for every member’s next Relay response.</p>
+        <p class="dialog-intro">Your changes apply the next time anyone on the team sends a message.</p>
         <section class="admin-section" aria-labelledby="members-title">
-          <div class="section-heading"><div><p class="eyebrow">ACCOUNTS</p><h3 id="members-title">Team members</h3></div><button class="secondary-button" id="new-member" type="button">+ Add member</button></div>
+          <div class="section-heading"><div><h3 id="members-title">Team members</h3></div><button class="secondary-button" id="new-member" type="button"><i data-icon="plus"></i> Add member</button></div>
           <div class="config-entry-list" id="member-list" aria-live="polite"></div>
         </section>
         <section class="admin-section" aria-labelledby="policy-title">
-          <div class="section-heading"><div><p class="eyebrow">TEAM POLICY</p><h3 id="policy-title">Base instructions</h3></div><span class="team-wide-chip">All users</span></div>
-          <label for="system-prompt">System prompt<textarea id="system-prompt" rows="6" maxlength="12000" placeholder="Set the shared operating instructions for Relay."></textarea></label>
+          <div class="section-heading"><div><h3 id="policy-title">Instructions</h3></div><span class="team-wide-chip">All users</span></div>
+          <label for="system-prompt">System prompt<textarea id="system-prompt" rows="4" maxlength="12000" placeholder="Set the shared operating instructions for Relay."></textarea></label>
           <div class="admin-inline-actions"><p id="system-prompt-status" role="status" aria-live="polite"></p><button class="submit-share" id="save-system-prompt" type="button">Save instructions</button></div>
         </section>
         <section class="admin-section admin-library" aria-labelledby="library-title">
-          <div class="section-heading"><div><p class="eyebrow">CONFIGURATION LIBRARY</p><h3 id="library-title">Capabilities &amp; context</h3></div><button class="secondary-button" id="new-config-entry" type="button">+ Add resource</button></div>
+          <div class="section-heading"><div><h3 id="library-title">Resources</h3></div><button class="secondary-button" id="new-config-entry" type="button"><i data-icon="plus"></i> Add resource</button></div>
           <div class="admin-tabs" id="admin-tabs" aria-label="Filter configuration resources">
             <button class="filter active" data-admin-filter="all" type="button">All</button>
             <button class="filter" data-admin-filter="function_tool" type="button">Tools</button>
@@ -286,9 +217,9 @@
         </section>
       </form>
     </dialog>
-    <dialog class="entry-dialog" id="member-dialog" aria-labelledby="member-title">
+    <dialog id="member-dialog" aria-labelledby="member-title">
       <form id="member-form" method="dialog">
-        <div class="dialog-heading"><div><p class="eyebrow">ACCOUNTS</p><h2 id="member-title">Add member</h2></div><button class="close-button" data-close-dialog type="button" aria-label="Close">×</button></div>
+        <div class="dialog-heading"><h2 id="member-title">Add member</h2><button class="close-button" data-close-dialog type="button" aria-label="Close"><i data-icon="close"></i></button></div>
         <p class="dialog-intro">Relay creates a temporary password for you to pass on.</p>
         <label for="member-name">Name<input id="member-name" maxlength="120" required autocomplete="off" /></label>
         <label for="member-email">Email<input id="member-email" type="email" maxlength="254" required autocomplete="off" /></label>
@@ -296,26 +227,26 @@
         <div class="dialog-actions"><p id="member-error" role="alert"></p><button class="cancel-button" data-close-dialog type="button">Cancel</button><button class="submit-share" type="submit">Add member</button></div>
       </form>
     </dialog>
-    <dialog class="entry-dialog" id="credential-dialog" aria-labelledby="credential-title">
+    <dialog id="credential-dialog" aria-labelledby="credential-title">
       <form method="dialog">
-        <div class="dialog-heading"><div><p class="eyebrow">ACCOUNTS</p><h2 id="credential-title">Temporary password</h2></div></div>
+        <div class="dialog-heading"><h2 id="credential-title">Temporary password</h2></div>
         <p class="dialog-intro" id="credential-intro"></p>
         <label for="credential-password">Temporary password<input id="credential-password" readonly /></label>
-        <div class="dialog-actions"><p id="credential-status" role="status"></p><button class="cancel-button" id="copy-credential" type="button">Copy</button><button class="submit-share" type="submit">Done</button></div>
+        <div class="dialog-actions"><p id="credential-status" role="status"></p><button class="secondary-button" id="copy-credential" type="button">Copy</button><button class="submit-share" type="submit">Done</button></div>
       </form>
     </dialog>
-    <dialog class="entry-dialog" id="password-dialog" aria-labelledby="password-title">
+    <dialog id="password-dialog" aria-labelledby="password-title">
       <form id="password-form" method="dialog">
-        <div class="dialog-heading"><div><p class="eyebrow">YOUR ACCOUNT</p><h2 id="password-title">Change password</h2></div><button class="close-button" data-close-dialog type="button" aria-label="Close">×</button></div>
+        <div class="dialog-heading"><h2 id="password-title">Change password</h2><button class="close-button" data-close-dialog type="button" aria-label="Close"><i data-icon="close"></i></button></div>
         <p class="dialog-intro">This signs you out on your other devices.</p>
         <label for="current-password">Current password<input id="current-password" type="password" autocomplete="current-password" required /></label>
-        <label for="new-password">New password <span class="optional">at least 12 characters</span><input id="new-password" type="password" autocomplete="new-password" minlength="12" required /></label>
+        <label for="new-password">New password <span class="optional">At least 12 characters</span><input id="new-password" type="password" autocomplete="new-password" minlength="12" required /></label>
         <div class="dialog-actions"><p id="password-error" role="alert"></p><button class="cancel-button" data-close-dialog type="button">Cancel</button><button class="submit-share" type="submit">Change password</button></div>
       </form>
     </dialog>
     <dialog class="entry-dialog" id="entry-dialog" aria-labelledby="entry-title">
       <form id="entry-form" method="dialog">
-        <div class="dialog-heading"><div><p class="eyebrow">TEAM CONFIGURATION</p><h2 id="entry-title">Add resource</h2></div><button class="close-button" id="close-entry" type="button" aria-label="Close resource editor">×</button></div>
+        <div class="dialog-heading"><div><h2 id="entry-title">Add resource</h2></div><button class="close-button" id="close-entry" type="button" aria-label="Close resource editor"><i data-icon="close"></i></button></div>
         <p class="dialog-intro" id="entry-intro">Choose a capability type. Enabled capability configuration applies to every team member’s next response.</p>
         <label for="entry-kind">Capability type
           <select id="entry-kind" required>
@@ -340,17 +271,23 @@
           <label for="tool-headers">Environment header map <span class="optional">optional · JSON only, values must be server-approved environment references</span><textarea id="tool-headers" rows="4" spellcheck="false" placeholder='{"X-API-Key":"RESEARCH_API_KEY"}'></textarea></label>
         </section>
         <section class="entry-fields" data-entry-fields="mcp" hidden>
-          <label for="mcp-label">Provider server label <span class="optional">letters, numbers, _ and - only; must start with a letter</span><input id="mcp-label" maxlength="120" pattern="[A-Za-z][A-Za-z0-9_-]*" placeholder="e.g. research_mcp" /></label>
+          <label for="mcp-label">Provider server label <span class="optional">Start with a letter. Use letters, numbers, underscores and hyphens.</span><input id="mcp-label" maxlength="120" pattern="[A-Za-z][A-Za-z0-9_\-]*" placeholder="e.g. research_mcp" /></label>
           <label for="mcp-url">HTTPS server URL<input id="mcp-url" type="url" placeholder="https://mcp.example.com" /></label>
-          <label for="mcp-tools">Allowed tools <span class="optional">one tool name per line or comma-separated</span><textarea id="mcp-tools" rows="5" placeholder="search_company\nget_report"></textarea></label>
+          <label for="mcp-tools">Allowed tools <span class="optional">one tool name per line or comma-separated</span><textarea id="mcp-tools" rows="5" placeholder="search_company, get_report"></textarea></label>
           <label for="mcp-approval">Autonomy<select id="mcp-approval"><option value="always">Ask the chat owner before every call</option><option value="never">Run allowed calls automatically</option></select></label>
           <p class="field-help">Relay will validate the server before saving. The allowlist is enforced again when Relay runs a tool.</p>
         </section>
-        <label class="toggle-label" for="entry-enabled"><input id="entry-enabled" type="checkbox" checked /> <span><strong>Enabled for the team</strong><small>Apply this capability to every user’s next Relay response.</small></span></label>
+        <label class="toggle-label" for="entry-enabled"><input id="entry-enabled" type="checkbox" role="switch" checked /> <span><strong>Enabled for the team</strong><small>Apply this capability to every user’s next Relay response.</small></span></label>
         <div class="dialog-actions"><p id="entry-error" role="alert"></p><button class="cancel-button" id="cancel-entry" type="button">Cancel</button><button class="submit-share" id="save-entry" type="submit">Add resource</button></div>
       </form>
     </dialog>
-    <template id="welcome-template"><article class="welcome"><span class="welcome-star">✦</span><h2>What are we working on?</h2><p>Relay checks your team’s shared memory before beginning new research, so the work already done is easy to reuse.</p><div class="prompt-row"><button type="button" data-prompt="What has the team completed on authentication?">What has the team completed on authentication?</button><button type="button" data-prompt="Is anyone already working on the dashboard?">Is anyone already working on the dashboard?</button></div></article></template>
-    <script src="/app.js" defer></script>
+
+    <template id="welcome-template">
+      <article class="welcome">
+        <i class="mark"></i>
+        <h2>What are we working on?</h2>
+        <p>Relay checks your team’s shared knowledge before answering.</p>
+      </article>
+    </template>
   </body>
 </html>

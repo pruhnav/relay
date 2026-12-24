@@ -104,7 +104,7 @@ Leave `RELAY_DEMO_ACCOUNTS` unset. On first start Relay creates one administrato
 
 These settings apply only while no administrator exists. Changing them later does not change an existing account.
 
-Then sign in, open **Agent configuration**, and add people under **Team members**. Relay shows a temporary password for each one to pass on. Administrators can also change roles, reset passwords, and deactivate accounts there. Everyone can change their own password from the bottom of the left rail.
+Then sign in, open **Agent configuration**, and add people under **Team members**. Relay shows a temporary password for each one to pass on. Administrators can also change roles, reset passwords, and deactivate accounts there. Everyone can change their own password from the bottom of the sidebar.
 
 If you have already run the demo, its accounts and data stay in `app/team_memory.db`. Start your own team with a new database: stop Relay and move that file somewhere else first.
 
@@ -134,7 +134,9 @@ The initial shared-memory records live in [`app/data/data.json`](app/data/data.j
    - `What is already complete for authentication?`
 
 3. Relay searches the team memory before responding and identifies the relevant work, owner, and conflict or handoff details.
-4. Open the **Team memory** panel to browse the same structured records. The **+ Share work** button publishes a useful outcome to the team without exposing the rest of a private conversation.
+4. Open **Team memory** and select a record to read it in full. Choose **Share work** to publish a specific excerpt or handoff. The rest of your conversation stays private.
+
+**New chat** opens a blank draft. Relay adds it to your private history when you send the first message, using its first line as the title (up to 100 characters). On phones, use the sidebar button to open history and the stacked layers button to open team memory.
 
 To see the cross-user behavior, share a short handoff while signed in as one user, then sign in as another and ask a related question. The later response can reuse the shared record instead of proposing duplicate work.
 
@@ -143,7 +145,7 @@ To see the cross-user behavior, share a short handoff while signed in as one use
 The initial administrator configuration includes two read-only HTTP functions for GitHub repository and issue search, plus Context7 and DeepWiki MCP server definitions. Live execution requires `OPENAI_API_KEY`.
 
 1. Sign in as **John**.
-2. Select **Agent configuration** in the left rail.
+2. Select **Agent configuration** in the sidebar.
 3. Use the **Tools** and **MCP servers** tabs to review the organization-wide capability library.
 4. Return to a private conversation and ask Relay to use a capability, for example:
 
@@ -188,6 +190,12 @@ python -m unittest discover -s tests
 ```
 
 No API key is needed: the AI provider is simulated. GitHub runs the same tests on Linux and Windows, and starts the Docker service, for every pull request.
+
+## Interface assets
+
+Relay serves Schibsted Grotesk, the wave mark, the artwork, and the custom PNG icons locally. The font license is in [app/static/fonts/LICENSE](app/static/fonts/LICENSE). To regenerate the icon sheet, icon CSS, and brand images, run `node scripts/generate-brand-assets.mjs` with Playwright and Chromium installed. Set `CHROME_PATH` to use an existing Chromium executable. Running the app requires no frontend build. `images/current-small.webp` is an 864px copy of the artwork in `images/current.webp`, used on phones and behind the empty chat; replace both together.
+
+The circular controls use a static adaptation of [Sam Asante’s Liquid Glass](https://github.com/samasante/liquid-glass) under its [MIT license](app/static/images/liquid-glass-LICENSE.txt). The 128px displacement map in `images/lens.png` was generated once with version 0.1.1. Chromium uses it for live backdrop refraction. Other browsers retain the frosted tint and edge highlights. Motion follows the operating system’s reduced motion preference.
 
 ## Data behavior
 
