@@ -1994,7 +1994,7 @@ def create_context(payload: SharedContextInput, identity: dict = Depends(current
         preview = content[:120].rstrip() + ("…" if len(content) > 120 else "")
         event = create_event(
             db, record, "shared",
-            f"{identity['user']['name']} shared a {record['type']} record: {preview}",
+            f"{identity['user']['name']} shared {'an' if record['type'] == 'artifact' else 'a'} {record['type']} record: {preview}",
             timestamp,
         )
         db.commit()
